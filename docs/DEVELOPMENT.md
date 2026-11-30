@@ -62,6 +62,14 @@ To update dependencies and the lock file:
 uv sync -U --all-extras --all-groups
 ```
 
+Smart Tool Creator is also a library, so its dependency ranges leave room for the projects that install it. Keep each floor unless a release within the range breaks the tool or the code uses a feature from a newer release. When a new major is out, try it and raise the cap if the checks pass. Tools that `init` scaffolds carry the same ranges, in `capabilities/init/scaffold.py` and the `uv-python` templates, so change them together. Verify the floors in a throwaway copy of the repository:
+
+```bash
+uv lock --resolution lowest-direct
+uv sync --frozen --all-extras --all-groups
+uv run pytest
+```
+
 Lint code:
 
 ```bash
