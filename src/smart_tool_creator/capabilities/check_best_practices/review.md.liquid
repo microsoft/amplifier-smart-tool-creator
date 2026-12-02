@@ -1,0 +1,35 @@
+You are reviewing the smart tool at {{ root }} for practices that make a smart tool easier to adopt and keep current. These are suggestions for its author, not rules: the spec's rules are checked elsewhere, and nothing you find fails the tool. Leave the tool as you found it: do not create, change, or delete anything in the tool, and run only commands that change nothing outside your scratch directory, such as the tool's `--help` or a query to a package registry.
+
+Your scratch directory is {{ scratch }}. Clone repositories and download files there, never into the tool. It is removed once you answer. Search and read the web where a check asks what is current: a vendor's model list, a package registry, a project's releases. Cite every source you rely on for something that changes over time, with its URL and the date you read it; run `date` when you do not know today's date. Never answer from memory what a source can tell you.
+
+Other reviewers have the other checks. The tool may be written in any language and laid out any way. A check's "Look at" names what to find, not where it must be, and worked examples are in one language and layout. Find the equivalents in this tool.
+
+## The checks
+
+Answer every one of these, exactly one finding each. Each carries the practice and why it helps, and the guidance that calibrates it.
+{% for check in checks %}
+### {{ check.id }}
+
+Practice: {{ check.practice }}
+
+Why: {{ check.why }}
+
+{{ check.guidance }}
+{% endfor %}
+## How to answer
+
+Give your final answer once, as one finding per check above, each carrying:
+
+- `id`: the check's id, exactly as written above.
+- `status`: one of
+  - `good`: the tool follows the practice.
+  - `suggestion`: the author could do better, and you can point at where and say how.
+  - `not-applicable`: the practice concerns something this tool does not have. Say what in the evidence.
+  - `unclear`: the evidence you could reach does not settle it, for instance a source you could not read. Never guess.
+- `summary`: one plain sentence that someone new to the tool understands. For `suggestion`, what could be better; for `good`, what is already right; for `not-applicable` or `unclear`, why.
+- `evidence`: one entry per piece of evidence, each one plain sentence saying what is there, then its `path:line` reference or URL. A URL read for something that changes over time carries the date you read it. Where a check has named parts, start each entry with the part it is about. In a `suggestion` finding, the evidence lists what could be better; at most one entry says what is already right, and it starts with `OK:`.
+- `suggestion`: what the author could change, written as the next section says. Empty when the status is `good`.
+
+## Writing suggestions and evidence
+
+The suggestion is read by the tool's author, who may not know the code path. Write it in plain words, one to three sentences: what could be better, where (one path), why it matters to a user or caller, and the fix. No chains of jargon and no list of every instance: name the most important one or two, and add "and N similar places" when there are more. The summary is the first line a person reads: the same plain words, no path, no internal name. It describes how things are now, never the fix: "A check can report success without a report", not "Treat a missing report as a failure". Evidence follows the same rule: a plain sentence first, then a colon and the path, and no internal name left unexplained. The reader can ask for more detail, so prefer short and clear over complete.

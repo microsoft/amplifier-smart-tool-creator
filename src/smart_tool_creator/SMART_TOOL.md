@@ -1,7 +1,7 @@
 ---
 smart_tool_format: 1
 name: smart-tool-creator
-version: 0.4.0
+version: 0.5.0
 description: >
   Creates, validates, and evaluates smart tools that follow the Amplifier Smart Tool
   Spec. Use when you want to package domain expertise as a smart tool, check that an
@@ -100,6 +100,11 @@ repository's `docs/01-library.md` and `docs/02-cli.md` carry the rest.
 
 `smart-tool-creator init --help` also says when a tool should get an MCP App, a view for a
 person, and how to add one to a tool that exists.
+
+To check a smart tool, run `review-smart-tool`: the conformance kit first, then the spec
+adherence review and the best practices review. Use `check-conformance`,
+`check-spec-adherence`, or `check-best-practices` when only one of them is wanted. The
+reviews are model-backed, take minutes, and never change the tool.
 
 ## Install
 

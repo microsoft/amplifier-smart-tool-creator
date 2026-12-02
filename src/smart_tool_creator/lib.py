@@ -3,26 +3,34 @@
 from pathlib import Path
 
 from smart_tool_creator.capabilities.add_smart_capability import capability
+from smart_tool_creator.capabilities.check_best_practices import capability as best_practices
+from smart_tool_creator.capabilities.check_best_practices import checks as best_practices_checks
 from smart_tool_creator.capabilities.check_conformance import capability as conformance
 from smart_tool_creator.capabilities.check_spec_adherence import capability as adherence
 from smart_tool_creator.capabilities.check_spec_adherence import checks as adherence_checks
 from smart_tool_creator.capabilities.init import scaffold
 from smart_tool_creator.capabilities.intelligence_models import intelligence_models
+from smart_tool_creator.capabilities.review_smart_tool import capability as combined
 from smart_tool_creator.core import manifest
 from smart_tool_creator.core import skill as skill_module
 from smart_tool_creator.intelligence.interface import Intelligence
 from smart_tool_creator.schemas import (
+    DEFAULT_MAX_PARALLEL_REVIEWS,
     DEFAULT_PROBE_TIMEOUT_SECONDS,
     AddedCapability,
     AgentProvider,
+    BestPracticesReport,
     ConformanceReport,
     IntelligenceModels,
     Language,
     Manifest,
+    PracticeCheck,
     ReasoningEffort,
-    ReviewGroup,
     Scaffold,
+    SmartToolReview,
     SpecAdherenceReport,
+    SpecCheck,
+    Tier,
 )
 
 
@@ -112,13 +120,15 @@ async def check_spec_adherence(
     agent_provider: AgentProvider | None = None,
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
+    max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
     intelligence: Intelligence | None = None,
 ) -> SpecAdherenceReport:
     """Review a smart tool against the parts of the spec the conformance kit cannot decide, and suggest fixes.
 
-    The kit runs first: when it fails, no reviewer runs and the report says to fix the failing rules.
+    The kit does not run; `check_conformance` runs it.
     `checks` names the ids to review, from the checklist `spec_checks()` returns.
     `agent_provider` is the first installed one when omitted, and `model` that agent provider's default for a review.
+    `max_parallel_reviews` is how many reviewer runs go at once; the rest wait their turn.
     """
     return await adherence.check_spec_adherence(
         directory=directory,
@@ -126,13 +136,81 @@ async def check_spec_adherence(
         agent_provider=agent_provider,
         model=model,
         reasoning_effort=reasoning_effort,
+        max_parallel_reviews=max_parallel_reviews,
         intelligence=intelligence,
     )
 
 
-def spec_checks() -> list[ReviewGroup]:
-    """The checklist check_spec_adherence reviews against, group by group, without running anything."""
-    return adherence_checks.review_groups()
+def spec_checks() -> list[SpecCheck]:
+    """The checklist check_spec_adherence reviews against, in its order, without running anything.
+
+    Each check names its reviewer: checks naming the same one are answered in one reviewer run.
+    """
+    return list(adherence_checks.spec_checks())
+
+
+async def check_best_practices(
+    directory: Path | None = None,
+    checks: list[str] | None = None,
+    agent_provider: AgentProvider | None = None,
+    model: str | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
+    max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    intelligence: Intelligence | None = None,
+) -> BestPracticesReport:
+    """Review a smart tool against practices beyond the spec, and suggest what its author may change.
+
+    A suggestion is never a failure. Reviewers read the web for what is current, and cite it with the date read.
+    `checks` names the ids to review, from the checklist `best_practice_checks()` returns.
+    `agent_provider` is the first installed one when omitted, and `model` that agent provider's default for a review.
+    `max_parallel_reviews` is how many reviewer runs go at once; the rest wait their turn.
+    """
+    return await best_practices.check_best_practices(
+        directory=directory,
+        checks=checks,
+        agent_provider=agent_provider,
+        model=model,
+        reasoning_effort=reasoning_effort,
+        max_parallel_reviews=max_parallel_reviews,
+        intelligence=intelligence,
+    )
+
+
+def best_practice_checks() -> list[PracticeCheck]:
+    """The checklist check_best_practices reviews against, in its order, without running anything.
+
+    Each check names its reviewer: checks naming the same one are answered in one reviewer run.
+    """
+    return list(best_practices_checks.best_practice_checks())
+
+
+async def review_smart_tool(
+    directory: Path | None = None,
+    tiers: list[Tier] | None = None,
+    checks: list[str] | None = None,
+    agent_provider: AgentProvider | None = None,
+    model: str | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
+    max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    intelligence: Intelligence | None = None,
+) -> SmartToolReview:
+    """Review a smart tool with the conformance kit, the spec adherence review, and the best practices review.
+
+    With nothing selected, the kit runs first as a gate, then every reviewer of both tiers. `tiers` picks tiers, and
+    `checks` picks exactly those check ids of either checklist; with `checks`, the kit runs only when `tiers` also
+    names "conformance". When the kit fails, no reviewer runs. Both reviewer tiers share one `max_parallel_reviews`.
+    When one reviewer tier fails, the other's report is still returned, and `incomplete` names the one that failed.
+    """
+    return await combined.review_smart_tool(
+        directory=directory,
+        tiers=tiers,
+        checks=checks,
+        agent_provider=agent_provider,
+        model=model,
+        reasoning_effort=reasoning_effort,
+        max_parallel_reviews=max_parallel_reviews,
+        intelligence=intelligence,
+    )
 
 
 async def add_smart_capability(

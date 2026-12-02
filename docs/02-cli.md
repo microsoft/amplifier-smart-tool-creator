@@ -57,13 +57,32 @@ Exits 1 when the verdict is `FAIL`.
 ## smart-tool-creator check-spec-adherence
 
 ```bash
-smart-tool-creator check-spec-adherence [--directory PATH] [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high]
+smart-tool-creator check-spec-adherence [--directory PATH] [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high] [--max-parallel-reviews 4]
 ```
 
 `lib.check_spec_adherence(directory, checks, ...)` with `--check` repeated once per id. 
-Prints the result's `output_message`: one line per finding, each deviation with its spec sentence, evidence, and suggestion, and the counts. 
-When the conformance kit fails, prints the kit's report and the instruction to fix it first instead. 
-Exits 1 in either case: the kit failed, or any finding deviates.
+Prints the result's `output_message`: one line per finding, each deviation with its spec sentences, evidence, and suggestion, the counts, and the next step. 
+Exits 1 when any finding deviates. A `--max-parallel-reviews` below 1 exits 2.
+
+## smart-tool-creator check-best-practices
+
+```bash
+smart-tool-creator check-best-practices [--directory PATH] [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high] [--max-parallel-reviews 4]
+```
+
+`lib.check_best_practices(directory, checks, ...)` with `--check` repeated once per id. 
+Prints the result's `output_message`: one line per finding, each suggestion with its practice, evidence, and suggestion, and the counts. 
+Exits 0 on a completed review, whatever it suggests.
+
+## smart-tool-creator review-smart-tool
+
+```bash
+smart-tool-creator review-smart-tool [--directory PATH] [--tier conformance|spec-adherence|best-practices]... [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high] [--max-parallel-reviews 4]
+```
+
+`lib.review_smart_tool(directory, tiers, checks, ...)` with `--tier` and `--check` repeated once per entry. A `--tier` that is not a tier exits 2. 
+Prints the result's `output_message`: a line per tier, failing rules and deviations, tiers that did not finish, suggestions, and the next step. 
+Exits 1 when the kit failed, a spec check deviates, or a tier did not finish. Suggestions never change the exit code.
 
 ## smart-tool-creator add-smart-capability
 

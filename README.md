@@ -21,7 +21,7 @@ For manual setup, see [Installation](#installation).
 
 ## About
 
-Smart Tool Creator builds [smart tools](https://github.com/microsoft/amplifier-smart-tools). It scaffolds the structure the spec requires, checks a tool against the spec's conformance kit, reviews it against the parts of the spec the kit cannot decide, and adds model-backed capabilities to it.
+Smart Tool Creator builds [smart tools](https://github.com/microsoft/amplifier-smart-tools). It scaffolds the structure the spec requires, checks a tool against the spec's conformance kit, reviews it against the parts of the spec the kit cannot decide and against best practices beyond the spec, and adds model-backed capabilities to it.
 
 We support [GitHub Copilot SDK](https://github.com/github/copilot-sdk), [Amplifier Agent](https://github.com/microsoft/amplifier-agent), the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python), and the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python).
 
@@ -79,6 +79,9 @@ smart-tool-creator list-intelligence-models
 # Scaffold a new smart tool into ./incident-postmortem, optionally with an Agent Skill and the repository it will be pushed to. Specify a specific directory with --directory, and add --mcp-app for an MCP App
 smart-tool-creator init incident-postmortem --description "Writes, reviews, and tracks blameless postmortems from your incident platform's records" --skill --repository https://github.com/org/incident-postmortem
 
+# Review a smart tool: the conformance kit, then the spec adherence and best practices reviews (model-backed)
+smart-tool-creator review-smart-tool --directory ./incident-postmortem
+
 # Run the conformance kit against a smart tool
 smart-tool-creator check-conformance --directory ./incident-postmortem
 
@@ -87,6 +90,9 @@ smart-tool-creator check-spec-adherence --directory ./incident-postmortem
 
 # The same review through Amplifier Agent on another model
 smart-tool-creator check-spec-adherence --directory ./incident-postmortem --agent-provider amplifier-agent --model anthropic/claude-opus-5-5
+
+# Suggest what the author may improve beyond the spec; never a failure (model-backed)
+smart-tool-creator check-best-practices --directory ./incident-postmortem
 
 # Add one model-backed capability to an existing smart tool, verified against that tool's own checks (model-backed)
 smart-tool-creator add-smart-capability "Given an incident id, fetch its chat transcript and alert timeline from the incident platform and draft a blameless postmortem: summary, impact, contributing factors, and action items with owners" --directory ./incident-postmortem

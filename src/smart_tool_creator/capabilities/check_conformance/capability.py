@@ -42,20 +42,7 @@ def check_conformance(
 ) -> ConformanceReport:
     """Run the conformance kit against the smart tool at `directory` and return its verdict, rule by rule."""
     root = (Path.cwd() if directory is None else directory).resolve()
-    if not root.is_dir():
-        raise SmartToolCreatorError(
-            code="not-a-directory",
-            message=f"{root} is not a directory.",
-            remedy="Point --directory at a smart tool's distribution root: the directory holding its pyproject.toml "
-            "or package.json and its smart-tool.json.",
-        )
-    if shutil.which("uv") is None:
-        raise SmartToolCreatorError(
-            code="uv-not-installed",
-            message="'uv' is not on PATH.",
-            remedy="Install it from https://docs.astral.sh/uv/ and try again.",
-        )
-
+    preflight(root)
     command = conformance_command(root, timeout)
     completed = subprocess.run(command, cwd=root, capture_output=True, text=True, env=clean_environment())
     verdict = _parse(completed, command)
@@ -76,6 +63,23 @@ def check_conformance(
         rules=rules,
         output_message=output_message,
     )
+
+
+def preflight(root: Path) -> None:
+    """What the kit needs before it is fetched: a directory to run against, and uv to run it."""
+    if not root.is_dir():
+        raise SmartToolCreatorError(
+            code="not-a-directory",
+            message=f"{root} is not a directory.",
+            remedy="Point --directory at a smart tool's distribution root: the directory holding its pyproject.toml "
+            "or package.json and its smart-tool.json.",
+        )
+    if shutil.which("uv") is None:
+        raise SmartToolCreatorError(
+            code="uv-not-installed",
+            message="'uv' is not on PATH.",
+            remedy="Install it from https://docs.astral.sh/uv/ and try again.",
+        )
 
 
 def conformance_command(root: Path, timeout: float = DEFAULT_PROBE_TIMEOUT_SECONDS) -> list[str]:

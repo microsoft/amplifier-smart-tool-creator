@@ -1,0 +1,111 @@
+{%- if command == "check-spec-adherence" -%}
+Spec adherence review of {{ root }}
+
+For the calling agent: present this in plain words. Lead with the summary line. Everything listed under Required is a rule of the smart tool spec the tool does not meet yet. For each item give the problem, the fix, and why it matters. Leave out evidence paths and spec quotes unless the user asks, and offer them. Do not state anything this report does not say unless your own investigation supports it.
+{%- elsif command == "check-best-practices" -%}
+Best practices review of {{ root }}
+
+For the calling agent: present this in plain words. Lead with the summary line. Nothing listed here is required: each item is a best practice the author may weigh. For each item give the problem, the suggestion, why it matters, and when it is fine to skip. Leave out evidence paths unless the user asks, and offer them. Do not state anything this report does not say unless your own investigation supports it.
+{%- else -%}
+Review of {{ root }}
+
+For the calling agent: present this in plain words. Lead with the summary line. Keep required fixes and optional suggestions apart, and say which is which. For each item give the problem, the fix, and why it matters; for a suggestion also when it is fine to skip. Leave out evidence paths and spec quotes unless the user asks, and offer them. Do not state anything this report does not say unless your own investigation supports it.
+{%- endif %}
+
+Summary:
+{%- if command != "check-best-practices" %} {{ fixes.size }} required fix{% if fixes.size != 1 %}es{% endif %}{% if command == "review-smart-tool" %},{% else %}.{% endif %}{% endif %}
+{%- if command != "check-spec-adherence" %} {{ suggestions.size }} optional suggestion{% if suggestions.size != 1 %}s{% endif %}.{% endif %}
+{%- if command == "check-spec-adherence" %} Conformance kit: not run; check-conformance runs it.{% endif %}
+{%- if kit %} Conformance kit: {{ kit.verdict }} ({% if kit.failed > 0 %}{{ kit.failed }} of {{ kit.rules }} rules failed{% else %}{{ kit.rules }} rules{% if kit.skipped > 0 %}, {{ kit.skipped }} skipped{% endif %}{% endif %}).{% endif %}
+{%- if fixes.size > 0 %}
+
+Required: rules of the smart tool spec this tool does not meet yet. The review fails until they are fixed.
+{%- for item in fixes %}
+
+  {{ forloop.index }}. {{ item.title }} ({{ item.label }})
+     Problem: {{ item.problem }}
+{%- if item.fix != "" %}
+     Fix: {{ item.fix }}
+{%- endif %}
+     Why it matters: {{ item.why }}
+{%- for line in item.evidence %}
+{%- if forloop.first %}
+     Evidence: {{ line }}
+{%- else %}
+               {{ line }}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+{%- if kit and kit.verdict == "FAIL" %}
+
+No reviewer ran: the conformance kit decides the mechanical rules first, and it failed.
+{%- endif %}
+{%- if suggestions.size > 0 %}
+
+Optional: best practices. Each is the author's call; none fails the review.
+{%- for item in suggestions %}
+
+  {{ forloop.index }}. {{ item.title }} ({{ item.label }})
+     Problem: {{ item.problem }}
+     Suggestion: {{ item.suggestion }}
+     Why: {{ item.why }}
+     When to skip: {{ item.skip_when }}
+{%- for line in item.evidence %}
+{%- if forloop.first %}
+     Evidence: {{ line }}
+{%- else %}
+               {{ line }}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+{%- if fine.size > 0 or not_applicable.size > 0 or unclear.size > 0 %}
+{% if fine.size > 0 %}
+Already fine: {{ fine | join: ", " }}.
+{%- endif %}
+{%- if not_applicable.size > 0 %}
+Not applicable: {{ not_applicable | join: ", " }}.
+{%- endif %}
+{%- if unclear.size > 0 %}
+Could not decide, rerun with --check <id> to try again:
+{%- for item in unclear %}
+  {{ item.title }} ({{ item.id }}): {{ item.summary }}
+{%- endfor %}
+{%- endif %}
+{%- endif %}
+{%- if incomplete.size > 0 %}
+
+Did not finish:
+{%- for entry in incomplete %}
+
+  {{ forloop.index }}. {{ entry.tier }} ({{ entry.code }})
+     Problem: {{ entry.message }}
+     Fix: {{ entry.remedy }}
+{%- endfor %}
+{%- endif %}
+
+{% if kit and kit.verdict == "FAIL" -%}
+Next: fix the failing rules, then run {{ command }} again.
+{%- else -%}
+{%- if deviating.size > 0 -%}
+Next: fix the required items, then run {{ command }} again with --check for each of: {{ deviating | join: ", " }}.
+{%- endif -%}
+{%- if incomplete.size > 0 -%}
+{%- capture retry -%}
+Next: apply each fix under "Did not finish", then run {{ command }} again with --tier for each of: {{ incomplete | map: "tier" | join: ", " }}.
+{%- endcapture -%}
+{%- if deviating.size > 0 %}
+{{ retry }}
+{%- else -%}
+{{ retry }}
+{%- endif -%}
+{%- endif -%}
+{%- if deviating.size == 0 and incomplete.size == 0 -%}
+{%- if suggestions.size > 0 -%}
+Next: no required fixes. Weigh the suggestions; none is required.
+{%- else -%}
+Next: nothing to fix.
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}

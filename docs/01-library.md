@@ -62,12 +62,12 @@ Returns a `ConformanceReport` carrying the kit's rule-by-rule outcomes, counts, 
 
 Behavior:
 
-- Runs from `directory` with `uv run --no-project` to resolve the kit's inline dependencies. When `pyproject.toml` is present, wraps the call in `uv run --` so the tool's console script is on `PATH`, since the kit never installs the tool under test.
+- Runs from `directory` with `uv run --no-project` to resolve the kit's inline dependencies. When `pyproject.toml` is present, wraps the call in `uv run --` so the tool's console script is on `PATH`, since the kit never installs the tool under test. That outer `uv run` may create the tool's `.venv` and sync its `uv.lock`; nothing else is written to the tool.
 - Raises `SmartToolCreatorError` if `directory` is not a directory, `uv` is not on `PATH`, or the kit produces no valid verdict (network issue, `uv` failure, or contract change). The error includes the command to rerun manually and the kit's stderr.
 
 ### `check_spec_adherence`
 
-**Model-backed.** Reviews a smart tool against the parts of the spec the conformance kit cannot check mechanically: library boundaries, skill completeness, output conventions, and error remedies.
+**Model-backed.** Reviews a smart tool against the parts of the spec the conformance kit cannot check mechanically: the library boundary, self-description, output conventions, state changes, and failure remedies. It does not run the kit; `check_conformance` does, and `review_smart_tool` runs both.
 
 ```python
 async def check_spec_adherence(
@@ -76,6 +76,7 @@ async def check_spec_adherence(
     agent_provider: AgentProvider | None = None,
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
+    max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
     intelligence: Intelligence | None = None,
 ) -> SpecAdherenceReport: ...
 ```
@@ -83,52 +84,113 @@ async def check_spec_adherence(
 - `directory`: Tool's distribution root (defaults to the current directory). Must contain `smart-tool.json` directly; parent directories are not searched.
 - `checks`: Specific check ids from `spec_checks()` to review, or `None` for the full checklist.
 - `agent_provider`, `model`, `reasoning_effort`, `intelligence`: Provider and model settings; see [Agent Providers and Defaults](#agent-providers-and-defaults) (uses `DEFAULT_REVIEW_MODELS` and `DEFAULT_REVIEW_REASONING_EFFORT`).
+- `max_parallel_reviews`: How many reviewer runs go at once (`4` by default); the rest wait their turn.
 
-Returns a `SpecAdherenceReport` holding the preliminary conformance report, one finding per reviewed check in checklist order, status counts, deviating check ids, and a formatted `output_message`. Each finding states whether the tool adheres, deviates, does not apply, or is unclear, along with file-and-line evidence and a suggested fix when it deviates.
+Returns a `SpecAdherenceReport` holding one finding per reviewed check in checklist order, status counts, deviating check ids, and a formatted `output_message`. Each finding carries the check's `title` and `why`, its `status` (adheres, deviates, does not apply, or unclear), a one-sentence plain `summary`, a `suggestion` when it deviates, the spec sentences it quotes, and `path:line` or URL evidence. The `output_message` lists the required fixes in plain words for a calling agent to present to a person, and leaves the spec sentences to the findings.
 
 Behavior:
 
-- Runs `check_conformance()` first. If conformance fails, no reviewers run and the report tells the caller to fix the mechanical rules first, so model judgment is not spent on problems the kit already named.
-- Raises `SmartToolCreatorError` if `smart-tool.json` is missing, a check id is unknown (naming the valid ones), `uv` is not on `PATH`, intelligence preflight fails, the kit produces no verdict, or a reviewer fails.
+- Each reviewer run is one agent in the tool's root, told to change nothing there. It gets a scratch directory of its own outside the tool for clones and downloads, removed when the run ends, and may read the web.
+- Every reviewer runs to its end before a failed one is raised. A check its reviewer did not answer is `unclear`.
+- Raises `SmartToolCreatorError` if `smart-tool.json` is missing, a check id is unknown (naming the valid ones), `max_parallel_reviews` is below 1, intelligence preflight fails, or a reviewer fails. All but the last are raised before any reviewer runs.
 
 #### `spec_checks`
 
-**Deterministic.** Returns the fixed review checklist grouped in review order without calling a model. Checklist files ship under `capabilities/check_spec_adherence/checks/`: each group has a `GROUP.md` with shared context and starting paths for a scaffolded layout, plus one Markdown file per check carrying the quoted spec sentence and reviewer guidance.
+**Deterministic.** Returns the checklist in report order without calling a model. Checklist files ship under `capabilities/check_spec_adherence/checks/`, one Markdown file per check named by its id. The frontmatter carries its `order`, a plain `title`, `why` it matters to someone using the tool, an optional `reviewer`, and `spec`, the sentences it quotes verbatim; the body is the reviewer's guidance, ending with where to look. Checks naming the same `reviewer` are answered in one reviewer run.
 
 ```python
-def spec_checks() -> list[ReviewGroup]: ...
+def spec_checks() -> list[SpecCheck]: ...
 ```
 
-Groups and check ids:
+Check ids, by reviewer run:
 
 ```text
-boundary                               lib.py, cli.py, every other surface
-  library-holds-every-capability       nothing a wrapper does is missing from the library
-  cli-is-thin                          commands parse arguments and do I/O, then call the library
-  help-comes-from-library              what --help prints is produced by the library, the CLI adds nothing
-
-smart-paths                            model-backed capabilities, help text, provider setup
-  genuinely-model-backed               at least one capability does work a model does, not a template wrapper
-  ai-capabilities-identifiable         caller can tell which capabilities consult a model
-  no-provider-failure-names-remedy     missing provider says what to configure and never returns a lesser answer
-
-self-description                       SMART_TOOL.md, capability skills, skills/<name>/SKILL.md, --help
-  tool-skill-content                   when to use/not use, install, worked invocations, sharp edges, links; under 500 lines
-  capability-skills-complete           every capability skill has arguments, worked invocation, and result
-  agent-skill-is-thin                  shipped Agent Skill does not duplicate --help; frontmatter and triggers expected
-  manifest-describes-the-tool          description and use_cases match actual capabilities
-
-results                                capability inputs, outputs, and file locations
-  context-accepted-as-data             context accepted as content at library level (paths fine for files/CLI/agent reads)
-  stdout-results-stderr-diagnostics    results on stdout, progress and warnings on stderr
-  artifact-location-named              a capability that writes a file says where
-  files-outside-install-tree           state, caches, logs, temp files live outside the source tree
-
-failures                               error types, preflight, exit codes, manifest requires
-  failure-names-remedy                 every failure names what went wrong and how to fix it
-  partial-results-are-failures         never silently returns the part that worked
-  prerequisite-failures-match-manifest missing prerequisite errors agree with manifest requires
+library-first                the library holds every capability; the CLI and help only wrap it
+is-smart                     at least one capability gets its result from a model
+context-as-data              the library takes context as content, a path only at the CLI
+stdout-and-stderr            results on stdout, diagnostics on stderr
+state-changes-are-clear      every file and other change is named, none in the install tree
+actions-and-next-steps       results say what was done and what next; partial results and failures are plain
+minor
+  capability-help            every capability's --help has its arguments, an invocation, and the result
+  smart-capabilities-clear   a caller can tell which capabilities use AI
+  unconfigured-smarts-fail   a smart path with nothing configured fails and names what to configure
+  says-what-it-is-for        the manifest, the tool's --help, and any Agent Skill say what the tool is for
 ```
+
+### `check_best_practices`
+
+**Model-backed.** Reviews a smart tool against practices beyond the spec that make it easier to adopt and keep current. Its findings are suggestions for the author, never failures.
+
+```python
+async def check_best_practices(
+    directory: Path | None = None,
+    checks: list[str] | None = None,
+    agent_provider: AgentProvider | None = None,
+    model: str | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
+    max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    intelligence: Intelligence | None = None,
+) -> BestPracticesReport: ...
+```
+
+Arguments are those of `check_spec_adherence`, with `checks` taken from `best_practice_checks()`.
+
+Returns a `BestPracticesReport` holding one finding per reviewed check in checklist order (`good`, `suggestion`, `not-applicable`, or `unclear`, with the check's `title`, `practice`, `why`, and `skip_when`, a one-sentence plain `summary`, evidence, and a suggestion), status counts, the ids with a suggestion, and a formatted `output_message`.
+
+Behavior:
+
+- Reviewers run as in `check_spec_adherence`. Checks about what is current read the vendor's model list, the package registry, or an SDK's releases on the web, and cite the URL and the date read; a source they cannot reach makes the finding `unclear`.
+- Raises `SmartToolCreatorError` for the same reasons as `check_spec_adherence`, never for a suggestion.
+
+#### `best_practice_checks`
+
+**Deterministic.** Returns the best practices checklist in report order, from `capabilities/check_best_practices/checks/`. Each check's frontmatter carries `order`, a plain `title`, an optional `reviewer`, `practice`, `why`, and `skip_when`, when an author can reasonably leave the suggestion aside.
+
+```python
+def best_practice_checks() -> list[PracticeCheck]: ...
+```
+
+```text
+models-and-sdks
+  current-models             default models are the current generation of their family
+  current-sdks               AI and agent SDKs are recent, with a routine that keeps them so
+cross-platform               installs and runs on Windows, macOS, and Linux
+low-minimums                 version floors no newer than needed, caps at the next major
+accessible-requirements      a new user can meet the requirements, or has a second route
+user-facing-area             the README gets a person from what it is to a first result in minutes
+scales-with-models           no structure that a better model would need rewritten
+```
+
+### `review_smart_tool`
+
+**Model-backed** when a reviewer tier is selected. The default way to check a smart tool: the conformance kit, then the spec adherence and best practices reviews.
+
+```python
+async def review_smart_tool(
+    directory: Path | None = None,
+    tiers: list[Tier] | None = None,
+    checks: list[str] | None = None,
+    agent_provider: AgentProvider | None = None,
+    model: str | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
+    max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    intelligence: Intelligence | None = None,
+) -> SmartToolReview: ...
+```
+
+- `tiers`: Any of `"conformance"`, `"spec-adherence"`, `"best-practices"`, or `None` for all three.
+- `checks`: Check ids from either checklist; exactly those run. The kit then runs only when `tiers` also names `"conformance"`. A check whose tier `tiers` leaves out is refused.
+- `max_parallel_reviews`: One limit across the reviewer runs of both tiers.
+- Other arguments are those of `check_spec_adherence`.
+
+Returns a `SmartToolReview` holding the report of each tier that ran (`conformance`, `spec_adherence`, `best_practices`), `incomplete` (each reviewer tier that failed, with its error's `code`, `message`, and `remedy`), `failed` (the kit failed, a spec check deviates, or a tier did not finish; suggestions never set it), and an `output_message` that leads with a summary line, then lists the required fixes (failing kit rules and spec deviations) apart from the optional suggestions, then what is already fine, tiers that did not finish, and the next step, in plain words for a calling agent to present to a person.
+
+Behavior:
+
+- Preflight for every selected tier, including the kit's need for `uv`, runs before the kit or any reviewer.
+- The kit is a gate: when it fails, no reviewer runs.
+- When one reviewer tier fails, the other's report is still returned and `incomplete` names the failed one. When nothing finished, the first failure is raised.
 
 ### `add_smart_capability`
 
