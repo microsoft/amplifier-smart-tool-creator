@@ -57,9 +57,27 @@ To uninstall:
 ```bash
 # Print the tool's manifest as JSON
 {{ name }} manifest
+{%- if agent_providers != empty %}
+
+# Print the models the model-backed capabilities can run on, as JSON
+{{ name }} list-intelligence-models
+{%- endif %}
 ```
 
 See the [CLI reference](docs/02-cli.md) for every flag and the [library reference](docs/01-library.md) for the Python surface.
+{%- if mcp_app %}
+
+## The app
+
+{{ title }} has an [MCP App](https://github.com/modelcontextprotocol/ext-apps): a view a person opens in a browser or inside a host that renders MCP Apps.
+
+```bash
+# Open it in a browser; prints the URL and serves until Ctrl+C
+{{ name }} app
+```
+
+To show it inside a host that renders MCP Apps, register `{{ name }} mcp` there as an MCP server; `{{ name }} mcp --help` says how.
+{%- endif %}
 
 ## Contributing
 

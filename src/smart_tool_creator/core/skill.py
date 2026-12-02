@@ -6,6 +6,7 @@ from pathlib import Path
 
 from liquid import Environment, StrictUndefined
 
+from smart_tool_creator.capabilities.init.scaffold import MCP_APP_DEPENDENCIES
 from smart_tool_creator.core.manifest import MANIFEST_PATH, load_manifest
 from smart_tool_creator.schemas import (
     AGENT_PROVIDERS,
@@ -13,6 +14,7 @@ from smart_tool_creator.schemas import (
     DEFAULT_INTELLIGENCE_REASONING_EFFORT,
     DEFAULT_REVIEW_MODELS,
     DEFAULT_REVIEW_REASONING_EFFORT,
+    INTELLIGENCE_MODELS,
     Capability,
     SmartToolCreatorError,
 )
@@ -20,31 +22,42 @@ from smart_tool_creator.schemas import (
 DISTRIBUTION = "amplifier-smart-tool-creator"
 
 # One table drives the skill's capability list, so it cannot drift from what the CLI exposes.
+# Every capability added to the library gets a row here, naming the capability's own skill:
+# the Markdown in the `skills/` folder beside its code, at `capabilities/<name>/skills/skill_<capability>.md`.
 CAPABILITIES = (
-    Capability("manifest", "Print the tool's manifest as JSON.", model_backed=False, skill="core/manifest.md"),
+    Capability(
+        "manifest", "Print the tool's manifest as JSON.", model_backed=False, skill="core/skills/skill_manifest.md"
+    ),
+    Capability(
+        "list-intelligence-models",
+        "Print the models the model-backed capabilities run on, with their reasoning efforts, as JSON.",
+        model_backed=False,
+        skill="capabilities/intelligence_models/skills/skill_list_intelligence_models.md",
+    ),
     Capability(
         "init",
         "Scaffold a new smart tool: a git repository holding a spec-conforming tool that passes the conformance kit.",
         model_backed=False,
-        skill="capabilities/init/SKILL.md",
+        skill="capabilities/init/skills/skill_init.md",
+        resources=("capabilities/init/templates/uv-python/mcp-app", "capabilities/init/templates/uv-python/base"),
     ),
     Capability(
         "check-conformance",
         "Run the spec's conformance kit against a smart tool and return its verdict, rule by rule.",
         model_backed=False,
-        skill="capabilities/check_conformance/SKILL.md",
+        skill="capabilities/check_conformance/skills/skill_check_conformance.md",
     ),
     Capability(
         "check-spec-adherence",
         "Review a smart tool against the parts of the spec the conformance kit cannot decide, with suggestions.",
         model_backed=True,
-        skill="capabilities/check_spec_adherence/SKILL.md",
+        skill="capabilities/check_spec_adherence/skills/skill_check_spec_adherence.md",
     ),
     Capability(
         "add-smart-capability",
         "Add one model-backed capability to an existing smart tool, verified against that tool's own checks.",
         model_backed=True,
-        skill="capabilities/add_smart_capability/SKILL.md",
+        skill="capabilities/add_smart_capability/skills/skill_add_smart_capability.md",
     ),
 )
 
@@ -59,6 +72,8 @@ SKILL_VARIABLES = {
     "default_review_models": DEFAULT_REVIEW_MODELS,
     "default_intelligence_reasoning_effort": DEFAULT_INTELLIGENCE_REASONING_EFFORT,
     "default_review_reasoning_effort": DEFAULT_REVIEW_REASONING_EFFORT,
+    "intelligence_models": [model.model_dump() for model in INTELLIGENCE_MODELS],
+    "mcp_app_dependencies": MCP_APP_DEPENDENCIES,
 }
 
 
@@ -87,7 +102,11 @@ def capability(name: str) -> Capability:
         if entry.name == name:
             return entry
     known = ", ".join(entry.name for entry in CAPABILITIES)
-    raise SmartToolCreatorError(f"'{name}' is not a capability of this tool. The capabilities are: {known}.")
+    raise SmartToolCreatorError(
+        code="unknown-capability",
+        message=f"'{name}' is not a capability of this tool.",
+        remedy=f"Name one of: {known}.",
+    )
 
 
 def skill_resources() -> list[str]:
@@ -96,7 +115,7 @@ def skill_resources() -> list[str]:
 
 
 def capability_skill_resources(name: str) -> list[str]:
-    """The files a capability's skill lists, as paths relative to the skill directory."""
+    """The files and folders a capability's skill lists, as paths relative to the skill directory."""
     return _installed(capability(name).resources)
 
 
@@ -162,12 +181,13 @@ def _document(name: str, header: list[str], heading: str, body: list[str], resou
 
 
 def _installed(paths: tuple[str, ...]) -> list[str]:
-    """The given paths, checked against the installed package so a skill can never name a file that is not there."""
+    """The given paths, checked against the installed package so a skill can never name a path that is not there."""
     root = skill_directory()
-    missing = [path for path in paths if not (root / path).is_file()]
+    missing = [path for path in paths if not (root / path).exists()]
     if missing:
         raise SmartToolCreatorError(
-            f"The skill names files that are not in the installed package: {', '.join(missing)}. "
-            f"Ship them under {root} or drop them from the skill."
+            code="skill-file-missing",
+            message=f"The skill names paths that are not in the installed package: {', '.join(missing)}.",
+            remedy=f"Ship them under {root} or drop them from the skill.",
         )
     return list(paths)

@@ -3,6 +3,8 @@
 Every capability of {{ title }} is reachable from `{{ package }}.lib`.
 All other surfaces, including the CLI, are thin wrappers over the library and add no capability of their own.
 
+A failure the library can name raises `{{ error_class }}` from `{{ package }}.schemas`, with a stable `code` to branch on, a `message`, and a `remedy`.
+
 {% if agent_providers != empty -%}
 ## Intelligence
 
@@ -11,27 +13,59 @@ Model-backed capabilities run through the `Intelligence` protocol in `{{ package
 ```python
 class Intelligence(Protocol):
     implementation: str
+    steering: Steering  # "mid-turn", "queued", or "restart"
 
     def preflight(self) -> None: ...
-    def run(self, request: AgentRequest) -> AgentResult: ...
+    async def start(self, request: AgentRequest) -> AgentRun: ...
+
+
+class AgentRun(Protocol):
+    session_id: str | None
+
+    def events(self) -> AsyncIterator[AgentEvent]: ...
+    async def steer(self, message: str) -> None: ...
+    async def cancel(self) -> None: ...
+    async def result(self) -> AgentResult: ...
 ```
 
 `preflight` raises `{{ error_class }}` naming what to configure when the implementation cannot run.
-`run` executes one agent: `AgentRequest` holds the prompt, model, optional workspace, and optional output schema; `AgentResult` holds the text, structured output, or error.
+`start` starts one agent and returns an `AgentRun` to stream its events, steer it, cancel it, or await its result. The request, event, and result models are in `{{ package }}.intelligence.schemas`.
+Every agent runs with full access and no approval prompts. Without a workspace it works in a new temporary folder, removed when the run ends.
 Setting `AgentRequest.resume` to an earlier `AgentResult.session_id` continues that session instead of starting a fresh one, so the agent keeps what it learned.
 
-{% if agent_providers contains "codex" %}On `codex`, a request runs with full access and no approval prompts.
+A model-backed library function is `async def`: it awaits `result()` and cancels the run if it is interrupted.
 
-{% endif %}`resolve_intelligence(agent_provider)` returns a shipped implementation, one per agent provider, each installed through the extra of the same name:
+`resolve_intelligence(agent_provider)` returns a shipped implementation, one per agent provider, each installed through the extra of the same name:
 
 {% if agent_providers contains "copilot" %}- `copilot`: `CopilotIntelligence`, built on the [GitHub Copilot SDK](https://github.com/github/copilot-sdk) and signed in through the GitHub CLI.
-{% endif %}{% if agent_providers contains "amplifier-agent" %}- `amplifier-agent`: `AmplifierAgentIntelligence`, built on [Amplifier Agent](https://github.com/microsoft/amplifier-agent). The model is `<provider>/<model>`. Sessions live under the platform's per-user state directory, in `{{ name }}/amplifier-agent`.
-{% endif %}{% if agent_providers contains "codex" %}- `codex`: `CodexIntelligence`, built on the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python) and run with the user's Codex sign-in and `~/.codex/config.toml`. A session is a Codex thread, kept where Codex keeps its threads. An output schema is enforced by the model API in its strict form, every property required and an optional one nullable; the nulls are dropped before the answer is checked against the original schema.
-{% endif %}{% if agent_providers contains "claude" %}- `claude`: `ClaudeIntelligence`, built on the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python) and run with the user's Claude Code settings and the credentials Claude Code resolves: `ANTHROPIC_API_KEY`, or a cloud provider's, as [its docs](https://code.claude.com/docs/en/agent-sdk/quickstart) describe. Sessions are kept where Claude Code keeps them; a plain completion runs in the platform's per-user state directory, in `{{ name }}/claude`.
+{% endif %}{% if agent_providers contains "amplifier-agent" %}- `amplifier-agent`: `AmplifierAgentIntelligence`, built on [Amplifier Agent](https://github.com/microsoft/amplifier-agent). The model is `<provider>/<model>`.
+{% endif %}{% if agent_providers contains "codex" %}- `codex`: `CodexIntelligence`, built on the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python) and run with the user's Codex sign-in and `~/.codex/config.toml`.
+{% endif %}{% if agent_providers contains "claude" %}- `claude`: `ClaudeIntelligence`, built on the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python) and run with the credentials Claude Code resolves, as [its docs](https://code.claude.com/docs/en/agent-sdk/quickstart) describe.
 {% endif %}
 Without an agent provider named, the first installed in that order is used; one that is not installed raises `{{ error_class }}` with the command that installs it.
 `select_intelligence(intelligence, agent_provider, model, DEFAULT_INTELLIGENCE_MODELS)` is what a capability calls: an injected `intelligence` wins, and `model` falls back to the agent provider's entry in `DEFAULT_INTELLIGENCE_MODELS`.
 Another implementation is a module satisfying the protocol and a branch in that factory.
+
+## Intelligence models
+
+The models the model-backed capabilities support for the installed agent providers, with their reasoning efforts, and the default. The list is `INTELLIGENCE_MODELS` in `{{ package }}.schemas`, so it needs no sign-in.
+
+```python
+def list_intelligence_models() -> IntelligenceModels
+```
+
+{% endif -%}
+{% if mcp_app -%}
+## App
+
+The tool's MCP App: a view a person opens in a browser or inside a host that renders MCP Apps. It adds no capability; each thing the view does is a tool of the app's MCP server that calls one library function.
+
+`app_server` returns the app's MCP server, and `AppServer.open(port)` also serves it to a browser on this machine. `app_view` returns the view's HTML.
+
+```python
+def app_server() -> AppServer
+def app_view() -> str
+```
 
 {% endif -%}
 ## Manifest
@@ -45,7 +79,7 @@ def load_manifest() -> Manifest
 ## Skill
 
 What an agent reads once it has decided to drive the tool: the manifest body and the capability list, wrapped so the reader knows where the tool's files are.
-Naming a capability returns that capability's own skill instead: the same wrapper, a heading carrying the capability's name, whether it is deterministic or model-backed, and the Markdown beside its code, which covers its arguments, a worked invocation, and its result.
+Naming a capability returns that capability's own skill instead: the same wrapper, a heading carrying the capability's name, whether it is deterministic or model-backed, and the Markdown in the `skills/` folder beside its code, which covers its arguments, a worked invocation, and its result.
 The CLI's `--help` prints exactly this, the tool's at the root and the capability's on a command.
 Raises `{{ error_class }}` when the name is not a capability, naming the ones that are.
 
@@ -79,7 +113,7 @@ def version() -> str
 
 ## Adding a capability
 
-A capability's code goes in `{{ package }}/capabilities/<name>/`, with its prompts, templates, and its own `skill_<capability>.md` beside it, named on its row in `core/skill.py` `CAPABILITIES`, and `lib.py` gets a facade function that imports it and is the only caller of it.
+A capability's code goes in `{{ package }}/capabilities/<name>/`, with its prompts and templates, and its own skill at `skills/skill_<capability>.md` in that folder, named on its row in `core/skill.py` `CAPABILITIES`, and `lib.py` gets a facade function that imports it and is the only caller of it.
 Each capability of the library gets a section here: what it does and when to reach for it, the signature `lib.py` exposes, what each argument means, and what it returns or raises.
-{% if agent_providers != empty %}Model-backed capabilities say so, and take `agent_provider`, `model`, `reasoning_effort`, and `intelligence`. `model` defaults to the agent provider's entry in `DEFAULT_INTELLIGENCE_MODELS` and `reasoning_effort` to `medium`, both from `{{ package }}.schemas`.
+{% if agent_providers != empty %}Model-backed capabilities say so, and take `agent_provider`, `model`, `reasoning_effort`, and `intelligence`. `model` defaults to the agent provider's entry in `DEFAULT_INTELLIGENCE_MODELS` and `reasoning_effort` to `DEFAULT_INTELLIGENCE_REASONING_EFFORT`, both from `{{ package }}.schemas`.
 {% endif %}

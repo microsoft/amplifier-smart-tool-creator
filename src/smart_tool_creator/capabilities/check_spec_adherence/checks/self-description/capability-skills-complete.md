@@ -31,9 +31,9 @@ thing the agent will get wrong. Check every capability, not a sample.
 ## Look at
 
 - The capability table or registry in the library, for the full list of capabilities.
-- Each capability's `skill_<capability>.md` beside its code.
+- Each capability's `skills/skill_<capability>.md` beside its code.
 - Run `<tool> <capability> --help` for every capability and read what it prints.
 - Compare each skill's argument list against the library signature in `lib.py` and the CLI command.
 - Spec: https://github.com/microsoft/amplifier-smart-tools/blob/main/spec/invocation.md#self-description
-- Worked example: https://github.com/microsoft/amplifier-smart-tool-creator/blob/main/src/smart_tool_creator/capabilities/check_spec_adherence/SKILL.md
+- Worked example: https://github.com/microsoft/amplifier-smart-tool-creator/blob/main/src/smart_tool_creator/capabilities/check_spec_adherence/skills/skill_check_spec_adherence.md
 - `reference/amplifier-smart-tools/spec/invocation.md` may be present locally with the full chapter.

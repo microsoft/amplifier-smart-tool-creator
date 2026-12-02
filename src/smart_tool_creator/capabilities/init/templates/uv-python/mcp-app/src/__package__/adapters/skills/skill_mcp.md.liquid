@@ -1,0 +1,38 @@
+`mcp` runs the tool's MCP server over stdio, with the app as an [MCP App](https://github.com/modelcontextprotocol/ext-apps).
+
+Register it only in a host that renders MCP Apps. Such a host shows the app's view itself, where
+and when it decides: in the chat, in a panel or tab, or in a window of its own. In any other host,
+`open_app` only returns the URL that `{{ name }} app` prints, so use `app` there instead.
+
+The host owns the process. Do not run it yourself in a terminal: it waits for an MCP client on
+stdin. From Python, `run_stdio()` in `{{ package }}.adapters.mcp` does the same.
+
+## Register it in your host
+
+Register the command `{{ name }}` with the single argument `mcp`, through the host's own way of
+adding MCP servers and in its own config format. In the common JSON form:
+
+```json
+{ "mcpServers": { "{{ name }}": { "command": "{{ name }}", "args": ["mcp"] } } }
+```
+
+The host launches the server, so `{{ name }}` must be on the PATH of the machine the host runs
+on. Reload the host's MCP servers after registering: a running session may not load new ones until
+then. It is registered once `open_app` is among your tools.
+
+## Arguments
+
+None.
+
+## Tools
+
+- `open_app`: serves the app and returns its browser URL. Its `_meta.ui.resourceUri` names the
+  view, so a host that renders MCP Apps shows it. Calling it again returns the same URL.
+- `read_version`: the tool's version, which the view shows. Only the view can call it.
+
+A failure the tool can name comes back as an error result: its message and remedy as text, and
+its `code`, `message`, and `remedy` as structured content.
+
+## Resources
+
+- `ui://{{ name }}/app`: the view.

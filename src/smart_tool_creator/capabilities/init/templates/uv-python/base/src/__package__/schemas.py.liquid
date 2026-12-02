@@ -13,6 +13,49 @@ DEFAULT_INTELLIGENCE_MODELS: dict[AgentProvider, str] = {
     "{{ agent_provider }}": "{{ default_models[agent_provider] }}",
 {%- endfor %}
 }
+DEFAULT_INTELLIGENCE_REASONING_EFFORT: ReasoningEffort = "high"
+
+
+class IntelligenceModel(BaseModel):
+    """One model the model-backed capabilities run on, and the reasoning efforts it takes."""
+
+    agent_provider: AgentProvider
+    id: str = Field(description="The agent provider's own model ID")
+    label: str
+    reasoning_efforts: list[ReasoningEffort]
+    vision: bool = Field(description="Whether the model can be shown images")
+
+
+# The models the model-backed capabilities support and recommend, not a mirror of what an agent provider offers.
+INTELLIGENCE_MODELS: tuple[IntelligenceModel, ...] = (
+{%- for agent_provider in agent_providers %}{% for model in intelligence_models[agent_provider] %}
+    IntelligenceModel(
+        agent_provider="{{ agent_provider }}",
+        id="{{ model.id }}",
+        label="{{ model.label }}",
+        reasoning_efforts=[{% for effort in model.reasoning_efforts %}"{{ effort }}"{% unless forloop.last %}, {% endunless %}{% endfor %}],
+        vision={% if model.vision %}True{% else %}False{% endif %},
+    ),
+{%- endfor %}{% endfor %}
+)
+
+
+class IntelligenceChoice(BaseModel):
+    """What runs a model-backed capability: the agent provider, the model, and the reasoning effort."""
+
+    agent_provider: AgentProvider
+    model: str
+    reasoning_effort: ReasoningEffort
+
+
+class IntelligenceModels(BaseModel):
+    """The models to pick from for the model-backed capabilities."""
+
+    models: list[IntelligenceModel] = Field(description="Those of the agent providers that are installed")
+    default: IntelligenceChoice = Field(
+        description="What a model-backed capability runs with when given no agent provider, model, or reasoning effort"
+    )
+
 
 {% endif -%}
 SEMVER_PATTERN = r"^\d+\.\d+\.\d+$"
@@ -20,7 +63,20 @@ SLUG_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
 
 class {{ error_class }}(Exception):
-    """Raised for any failure the library can name and explain how to fix."""
+    """Raised for any failure the library can name and explain how to fix.
+
+    `code` is stable and kebab-case, for a caller to branch on; `message` says what went wrong and `remedy` how to
+    fix it.
+    """
+
+    def __init__(self, code: str, message: str, remedy: str) -> None:
+        super().__init__(code, message, remedy)
+        self.code = code
+        self.message = message
+        self.remedy = remedy
+
+    def __str__(self) -> str:
+        return f"{self.message} {self.remedy}"
 
 
 # region: Manifest
@@ -60,7 +116,7 @@ class Capability(NamedTuple):
     summary: str
     model_backed: bool
     skill: str  # the capability's skill body, a Markdown file relative to the skill directory
-    resources: tuple[str, ...] = ()  # the files that skill refers to, relative to the skill directory
+    resources: tuple[str, ...] = ()  # the files and folders that skill refers to, relative to the skill directory
 
 
 # endregion

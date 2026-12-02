@@ -3,9 +3,9 @@
 decide: whether the library really holds every capability, whether the skills say what an
 agent needs, whether failures name their remedy. The kit runs first, through
 `check-conformance`; when it fails, no reviewer runs and the report says to fix the failing
-rules and call again. Otherwise one reviewer per group of checks runs concurrently, each
-read-only in the tool's root, and answers every check of its group with one finding. Nothing
-is written to the tool.
+rules and call again. Otherwise one reviewer per group of checks runs concurrently in the
+tool's root and answers every check of its group with one finding. Reviewers change nothing
+in the tool.
 
 ```bash
 smart-tool-creator check-spec-adherence --directory ~/src/incident-postmortem
@@ -24,13 +24,16 @@ smart-tool-creator check-spec-adherence \
 ```
 
 ```python
+import asyncio
 from pathlib import Path
 
 from smart_tool_creator.lib import check_spec_adherence
 
-report = check_spec_adherence(
-    directory=Path("~/src/incident-postmortem").expanduser(),
-    checks=["failure-names-remedy", "prerequisite-failures-match-manifest"],
+report = asyncio.run(
+    check_spec_adherence(
+        directory=Path("~/src/incident-postmortem").expanduser(),
+        checks=["failure-names-remedy", "prerequisite-failures-match-manifest"],
+    )
 )
 report.counts, report.deviating, report.findings, report.output_message
 ```
@@ -52,8 +55,8 @@ report.counts, report.deviating, report.findings, report.output_message
   `{{ default_review_models.codex }}` on `codex`, and
   `{{ default_review_models.claude }}` on `claude`.
 - `--reasoning-effort`: how hard the model thinks before it answers, one of `low`, `medium`,
-  `high`, `xhigh`, `max`. Defaults to `{{ default_review_reasoning_effort }}`. Applies to
-  every agent provider.
+  `high`, `xhigh`, `max`. Defaults to `{{ default_review_reasoning_effort }}`, or none for a model that takes
+  none. Applies to every agent provider.
 - `intelligence`, library only: the `Intelligence` implementation the reviewers run through,
   which wins over `agent_provider`; `resolve_intelligence(agent_provider)` when omitted. Tests
   inject a fake.
@@ -130,5 +133,4 @@ fails immediately and names what to set; it never falls back to a deterministic 
 A failure prints its message to stderr and exits 1: the directory holds no `smart-tool.json`
 (scaffold it with `init` first), a `--check` id is not on the checklist, `uv` is not on
 `PATH`, the intelligence preflight fails, the kit produced no verdict, or a reviewer fails.
-Nothing is written to the tool, so a failed run leaves it exactly as it was. A bad invocation
-exits 2.
+Every reviewer runs to its end before a failed one is reported. A bad invocation exits 2.

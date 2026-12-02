@@ -7,16 +7,16 @@ from smart_tool_creator.capabilities.check_conformance import capability as conf
 from smart_tool_creator.capabilities.check_spec_adherence import capability as adherence
 from smart_tool_creator.capabilities.check_spec_adherence import checks as adherence_checks
 from smart_tool_creator.capabilities.init import scaffold
+from smart_tool_creator.capabilities.intelligence_models import intelligence_models
 from smart_tool_creator.core import manifest
 from smart_tool_creator.core import skill as skill_module
 from smart_tool_creator.intelligence.interface import Intelligence
 from smart_tool_creator.schemas import (
-    DEFAULT_INTELLIGENCE_REASONING_EFFORT,
     DEFAULT_PROBE_TIMEOUT_SECONDS,
-    DEFAULT_REVIEW_REASONING_EFFORT,
     AddedCapability,
     AgentProvider,
     ConformanceReport,
+    IntelligenceModels,
     Language,
     Manifest,
     ReasoningEffort,
@@ -24,6 +24,11 @@ from smart_tool_creator.schemas import (
     Scaffold,
     SpecAdherenceReport,
 )
+
+
+def list_intelligence_models() -> IntelligenceModels:
+    """The models of the installed agent providers, each with its reasoning efforts, and what runs when given none."""
+    return intelligence_models.list_intelligence_models()
 
 
 def load_manifest() -> Manifest:
@@ -69,6 +74,7 @@ def init(
     agent_providers: list[AgentProvider] | None = None,
     skill: bool = False,
     repository: str | None = None,
+    mcp_app: bool = False,
 ) -> Scaffold:
     """Scaffold a new smart tool: a git repository, synced, committed, and conforming to the spec.
 
@@ -76,6 +82,7 @@ def init(
     install instruction at it, and adds it as the `origin` remote; nothing is pushed.
     `agent_providers` are what its model-backed capabilities can run through: every one when None, and none, for a
     tool whose capabilities are all deterministic, when empty.
+    With `mcp_app`, it also gets an MCP App's frontend in `app/`, built with pnpm into the package.
     """
     return scaffold.init(
         name,
@@ -85,6 +92,7 @@ def init(
         agent_providers=agent_providers,
         skill=skill,
         repository=repository,
+        mcp_app=mcp_app,
     )
 
 
@@ -98,12 +106,12 @@ def check_conformance(
     return conformance.check_conformance(directory=directory, timeout=timeout)
 
 
-def check_spec_adherence(
+async def check_spec_adherence(
     directory: Path | None = None,
     checks: list[str] | None = None,
     agent_provider: AgentProvider | None = None,
     model: str | None = None,
-    reasoning_effort: ReasoningEffort = DEFAULT_REVIEW_REASONING_EFFORT,
+    reasoning_effort: ReasoningEffort | None = None,
     intelligence: Intelligence | None = None,
 ) -> SpecAdherenceReport:
     """Review a smart tool against the parts of the spec the conformance kit cannot decide, and suggest fixes.
@@ -112,7 +120,7 @@ def check_spec_adherence(
     `checks` names the ids to review, from the checklist `spec_checks()` returns.
     `agent_provider` is the first installed one when omitted, and `model` that agent provider's default for a review.
     """
-    return adherence.check_spec_adherence(
+    return await adherence.check_spec_adherence(
         directory=directory,
         checks=checks,
         agent_provider=agent_provider,
@@ -127,20 +135,20 @@ def spec_checks() -> list[ReviewGroup]:
     return adherence_checks.review_groups()
 
 
-def add_smart_capability(
+async def add_smart_capability(
     request: str,
     directory: Path | None = None,
     context: list[str] | None = None,
     agent_provider: AgentProvider | None = None,
     model: str | None = None,
-    reasoning_effort: ReasoningEffort = DEFAULT_INTELLIGENCE_REASONING_EFFORT,
+    reasoning_effort: ReasoningEffort | None = None,
     intelligence: Intelligence | None = None,
 ) -> AddedCapability:
     """Add one model-backed capability to an existing smart tool, then hold it to that tool's own checks.
 
     `agent_provider` is the first installed one when omitted, and `model` that agent provider's default.
     """
-    return capability.add_smart_capability(
+    return await capability.add_smart_capability(
         request,
         directory=directory,
         context=context,

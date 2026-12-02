@@ -1,0 +1,111 @@
+"""The app served on this machine: its two pages, what they refuse, and the build the package ships."""
+
+from collections.abc import Iterator
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+import zipfile
+
+import pytest
+
+from {{ package }} import lib
+from {{ package }}.capabilities.app import server as server_module
+from {{ package }}.capabilities.app.mcp_server import AppServer
+from {{ package }}.schemas import {{ error_class }}
+
+TIMEOUT_SECONDS = 5
+REPOSITORY = Path(__file__).parents[1]
+PACKAGED_STATIC = "{{ package }}/capabilities/app/static"
+
+
+@pytest.fixture
+def app_server() -> Iterator[AppServer]:
+    served = lib.app_server()
+    yield served
+    served.close()
+
+
+def get(url: str, origin: str | None = None) -> tuple[int, dict[str, str], str]:
+    request = Request(url, headers={"Origin": origin} if origin else {})
+    try:
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read().decode("utf-8")
+    except HTTPError as error:
+        return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read().decode("utf-8")
+
+
+def sandbox_of(page: str) -> str:
+    port = re.search(r'name="{{ name }}-sandbox-port" content="(\d+)"', page)
+    assert port is not None, page
+    return f"http://127.0.0.1:{port[1]}"
+
+
+def test_the_host_page_points_at_a_sandbox_on_another_origin_with_the_view_s_policy_and_no_api_docs(
+    app_server: AppServer,
+) -> None:
+    url = app_server.open().url
+    status, _, page = get(url)
+    sandbox = sandbox_of(page)
+
+    sandbox_status, headers, body = get(f"{sandbox}/sandbox.html")
+
+    assert (status, sandbox_status) == (200, 200)
+    assert sandbox != url
+    assert f'name="{{ name }}-host-port" content="{url.rsplit(":", 1)[1]}"' in body
+    assert headers["content-security-policy"] == server_module.VIEW_CSP
+    for origin, html in ((url, page), (sandbox, body)):
+        scripts = re.findall(r'src="(/assets/[^"]+)"', html)
+        assert scripts, html
+        assert all(get(f"{origin}{script}")[0] == 200 for script in scripts)
+    assert get(f"{sandbox}/assets/..%2Fsandbox.html")[0] == 404
+    assert get(f"{url}/mcp", origin="http://evil.example")[0] in {403, 421}
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        status, headers, _ = get(f"{url}{path}")
+        assert (status, headers["content-type"].split(";")[0]) == (200, "text/html"), path
+        assert get(f"{sandbox}{path}")[0] == 404, path
+    assert get(f"{url}/favicon.ico")[0] == 204
+
+
+def test_the_app_names_the_build_command_until_it_is_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "VIEW", tmp_path / "view" / "mcp_app.html")
+    monkeypatch.setattr(server_module, "HOST_STATIC", tmp_path / "host")
+
+    for attempt in (lib.app_view, lib.app_server().open):
+        with pytest.raises({{ error_class }}) as raised:
+            attempt()
+        assert raised.value.code == "app-not-built"
+        assert server_module.BUILD_COMMAND in raised.value.remedy
+
+
+def test_a_held_port_is_a_named_failure() -> None:
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+
+        with pytest.raises({{ error_class }}) as raised:
+            lib.app_server().open(port)
+
+    assert raised.value.code == "port-held"
+    assert str(port) in raised.value.message
+
+
+def test_the_built_app_ships_in_the_package(tmp_path: Path) -> None:
+    uv = shutil.which("uv")
+    assert uv is not None
+    built = subprocess.run(
+        [uv, "build", "--wheel", "--out-dir", str(tmp_path), str(REPOSITORY)], capture_output=True, text=True
+    )
+    assert built.returncode == 0, built.stderr
+    [wheel] = tmp_path.glob("*.whl")
+
+    with zipfile.ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+
+    for page in ("view/mcp_app.html", "host/index.html", "host/sandbox.html"):
+        assert f"{PACKAGED_STATIC}/{page}" in names, f"Run `{server_module.BUILD_COMMAND}` and commit the result."
+    assert any(name.startswith(f"{PACKAGED_STATIC}/host/assets/") for name in names)

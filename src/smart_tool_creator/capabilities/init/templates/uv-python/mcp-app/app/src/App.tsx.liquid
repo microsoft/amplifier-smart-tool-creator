@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react";
+
+import { readVersion } from "@/lib/api";
+import { setThemePreference, useTheme } from "@/lib/theme";
+
+const NAME = "{{ name }}";
+
+type Version =
+  | { state: "loading" }
+  | { state: "read"; version: string }
+  | { state: "failed"; message: string };
+
+/** The starter view: replace it with what the tool shows. */
+export default function App() {
+  const theme = useTheme();
+  const other = theme === "dark" ? "light" : "dark";
+  const [version, setVersion] = useState<Version>({ state: "loading" });
+
+  useEffect(() => {
+    readVersion().then(
+      (read) => setVersion({ state: "read", version: read }),
+      (cause: unknown) =>
+        setVersion({
+          state: "failed",
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    );
+  }, []);
+
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-2 bg-white p-4 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
+      <button
+        type="button"
+        onClick={() => setThemePreference(other)}
+        className="absolute top-4 right-4 rounded-md border border-neutral-300 px-3 py-1 text-sm hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+      >
+        {other === "dark" ? "Dark" : "Light"}
+      </button>
+      <h1 className="text-3xl font-semibold">{NAME}</h1>
+      {version.state === "loading" && (
+        <p className="text-neutral-500 dark:text-neutral-400">
+          Reading the version...
+        </p>
+      )}
+      {version.state === "read" && (
+        <p className="text-neutral-500 dark:text-neutral-400">
+          Version {version.version}
+        </p>
+      )}
+      {version.state === "failed" && (
+        <p className="text-red-700 dark:text-red-400">{version.message}</p>
+      )}
+      <p className="mt-8 text-sm text-neutral-500 dark:text-neutral-400">
+        The starter view. Replace it in app/src/App.tsx.
+      </p>
+    </main>
+  );
+}
