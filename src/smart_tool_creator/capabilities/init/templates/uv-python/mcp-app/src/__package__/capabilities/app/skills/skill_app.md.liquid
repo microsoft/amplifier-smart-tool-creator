@@ -1,0 +1,33 @@
+`app` serves the {{ title }} app in a browser page on this machine, prints its URL, and keeps
+serving until interrupted. Only this machine can reach it.
+
+The app's view is an MCP App. The page hosts it the way an MCP Apps host would, for hosts that
+cannot. In a host that renders MCP Apps, call `mcp`'s `open_app` tool instead, and the host
+shows the same app itself: `{{ name }} mcp --help` says how to register it. Elsewhere, start
+`app` in the background and open its URL for the person if the host can open a page, or give it
+to them.
+
+```bash
+# on a free port; prints the URL, then blocks until Ctrl+C
+{{ name }} app
+
+# on a fixed port
+{{ name }} app --port 8788
+```
+
+```python
+from {{ package }}.lib import app_server, app_view
+
+app = app_server()
+app.open().url  # the browser host page, which reaches app.server at its own /mcp
+app.close()
+app_view()  # the view's HTML, the MCP App resource
+```
+
+## Arguments
+
+- `--port N`: the port to bind on `127.0.0.1`. A free one is chosen when omitted.
+
+## Result
+
+The URL on stdout, `http://127.0.0.1:<port>`, then nothing more while it serves.

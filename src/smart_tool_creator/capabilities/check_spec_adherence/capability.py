@@ -1,6 +1,6 @@
 """Check spec adherence: reviewers judge a smart tool against the parts of the spec the kit cannot decide."""
 
-from concurrent.futures import ThreadPoolExecutor
+import asyncio
 from pathlib import Path
 import shutil
 from typing import Any
@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from smart_tool_creator.capabilities.check_conformance.capability import check_conformance
 from smart_tool_creator.capabilities.check_spec_adherence.checks import checks_by_id, select
+from smart_tool_creator.capabilities.intelligence_models.intelligence_models import reasoning_effort_for
 from smart_tool_creator.intelligence.interface import Intelligence, select_intelligence
 from smart_tool_creator.intelligence.schemas import AgentRequest, HostWorkspace
 from smart_tool_creator.schemas import (
@@ -52,27 +53,35 @@ class Submission(BaseModel):
     findings: list[SubmittedFinding]
 
 
-def check_spec_adherence(
+async def check_spec_adherence(
     directory: Path | None = None,
     checks: list[str] | None = None,
     agent_provider: AgentProvider | None = None,
     model: str | None = None,
-    reasoning_effort: ReasoningEffort = DEFAULT_REVIEW_REASONING_EFFORT,
+    reasoning_effort: ReasoningEffort | None = None,
     intelligence: Intelligence | None = None,
 ) -> SpecAdherenceReport:
     """Review the smart tool at `directory` against the spec sentences the conformance kit cannot decide."""
     root = (Path.cwd() if directory is None else directory).resolve()
     intelligence, model = select_intelligence(intelligence, agent_provider, model, DEFAULT_REVIEW_MODELS)
+    reasoning_effort = reasoning_effort_for(model, reasoning_effort, DEFAULT_REVIEW_REASONING_EFFORT)
     groups = _preflight(root, checks, intelligence)
 
     conformance = check_conformance(directory=root)
     if conformance.verdict == "FAIL":
         return _kit_failed(root, conformance)
 
-    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
-        answers = list(pool.map(lambda group: _review(intelligence, group, root, model, reasoning_effort), groups))
+    # Every reviewer runs to its end even when another fails, and the failure raised is the first group's in order.
+    answers = await asyncio.gather(
+        *(_review(intelligence, group, root, model, reasoning_effort) for group in groups), return_exceptions=True
+    )
+    reviewed: list[list[Finding]] = []
+    for answer in answers:
+        if isinstance(answer, BaseException):
+            raise answer
+        reviewed.append(answer)
 
-    findings = _ordered([finding for answer in answers for finding in answer])
+    findings = _ordered([finding for answer in reviewed for finding in answer])
     counts = _counts(findings)
     deviating = [finding.id for finding in findings if finding.status == "deviates"]
     output_message = _render(
@@ -100,13 +109,18 @@ def _preflight(root: Path, checks: list[str] | None, intelligence: Intelligence)
     # accident when this runs from a workspace holding several of them.
     if not (root / DESCRIPTOR).is_file():
         raise SmartToolCreatorError(
-            f"No smart tool at {root}: {DESCRIPTOR} is not there. "
-            f"Run 'smart-tool-creator init <name> --description \"...\" --directory {root}' first, "
-            "then call check-spec-adherence again."
+            code="not-a-smart-tool",
+            message=f"No smart tool at {root}: {DESCRIPTOR} is not there.",
+            remedy=f"Run 'smart-tool-creator init <name> --description \"...\" --directory {root}' first, "
+            "then call check-spec-adherence again.",
         )
     groups = select(checks)
     if shutil.which("uv") is None:
-        raise SmartToolCreatorError("'uv' is not on PATH. Install it from https://docs.astral.sh/uv/ and try again.")
+        raise SmartToolCreatorError(
+            code="uv-not-installed",
+            message="'uv' is not on PATH.",
+            remedy="Install it from https://docs.astral.sh/uv/ and try again.",
+        )
     intelligence.preflight()
     return groups
 
@@ -133,14 +147,14 @@ def _kit_failed(root: Path, conformance: ConformanceReport) -> SpecAdherenceRepo
     )
 
 
-def _review(
+async def _review(
     intelligence: Intelligence,
     group: ReviewGroup,
     root: Path,
     model: str,
-    reasoning_effort: ReasoningEffort,
+    reasoning_effort: ReasoningEffort | None,
 ) -> list[Finding]:
-    """One reviewer, read-only in the tool's root, answering every check of one group."""
+    """One reviewer in the tool's root, told to change nothing there, answering every check of one group."""
     prompt = _render(
         REVIEW_PROMPT_PATH,
         root=str(root),
@@ -149,21 +163,26 @@ def _review(
         group_guidance=group.guidance,
         checks=[check.model_dump() for check in group.checks],
     )
-    result = intelligence.run(
+    run = await intelligence.start(
         AgentRequest(
-            prompt=prompt,
+            initial_message=prompt,
             model=model,
             workspace=HostWorkspace(path=root),
-            writable=False,
             output_schema=_output_schema(group),
             reasoning_effort=reasoning_effort,
             timeout_seconds=REVIEW_TIMEOUT_SECONDS,
         )
     )
+    try:
+        result = await run.result()
+    except asyncio.CancelledError:
+        await run.cancel()
+        raise
     if result.error is not None:
         raise SmartToolCreatorError(
-            f"The reviewer of the '{group.name}' checks in {root} failed: {result.error} "
-            "Nothing was written to the tool; run check-spec-adherence again."
+            code="reviewer-failed",
+            message=f"The reviewer of the '{group.name}' checks in {root} failed: {result.error}",
+            remedy="Run check-spec-adherence again.",
         )
     return _findings(group, _submission(group, result.output))
 
@@ -174,16 +193,18 @@ def _submission(group: ReviewGroup, output: dict[str, Any] | None) -> Submission
         submission = Submission.model_validate(output)
     except ValidationError as error:
         raise SmartToolCreatorError(
-            f"The reviewer of the '{group.name}' checks did not answer in the shape it was asked for: {error}. "
-            "Nothing was written to the tool; run check-spec-adherence again."
+            code="reviewer-answer-invalid",
+            message=f"The reviewer of the '{group.name}' checks did not answer in the shape it was asked for: {error}.",
+            remedy="Run check-spec-adherence again.",
         ) from None
     known = {check.id for check in group.checks}
     unknown = [finding.id for finding in submission.findings if finding.id not in known]
     if unknown:
         raise SmartToolCreatorError(
-            f"The reviewer of the '{group.name}' checks answered about checks it was not given: "
-            f"{', '.join(unknown)}. The group's checks are: {', '.join(sorted(known))}. "
-            "Nothing was written to the tool; run check-spec-adherence again."
+            code="reviewer-answered-unknown-checks",
+            message=f"The reviewer of the '{group.name}' checks answered about checks it was not given: "
+            f"{', '.join(unknown)}. The group's checks are: {', '.join(sorted(known))}.",
+            remedy="Run check-spec-adherence again.",
         )
     return submission
 

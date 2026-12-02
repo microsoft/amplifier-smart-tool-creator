@@ -36,8 +36,9 @@ def review_groups() -> list[ReviewGroup]:
     """The checklist as it ships: one directory per group under `checks/`, one Markdown file per check."""
     if not CHECKS_ROOT.is_dir():
         raise SmartToolCreatorError(
-            f"The spec adherence checklist is missing: {CHECKS_ROOT} is not a directory. "
-            "Reinstall the tool so the checklist ships with the package."
+            code="checklist-missing",
+            message=f"The spec adherence checklist is missing: {CHECKS_ROOT} is not a directory.",
+            remedy="Reinstall the tool so the checklist ships with the package.",
         )
     loaded = [_group(directory) for directory in sorted(path for path in CHECKS_ROOT.iterdir() if path.is_dir())]
     _one_order_each(loaded)
@@ -58,12 +59,16 @@ def select(ids: list[str] | None) -> list[ReviewGroup]:
     known = checks_by_id()
     if not ids:
         raise SmartToolCreatorError(
-            f"No checks were selected. Pass None to review every check, or at least one of: {', '.join(known)}."
+            code="no-checks-selected",
+            message="No checks were selected.",
+            remedy=f"Pass None to review every check, or at least one of: {', '.join(known)}.",
         )
     unknown = [identifier for identifier in ids if identifier not in known]
     if unknown:
         raise SmartToolCreatorError(
-            f"Not a check of the spec adherence checklist: {', '.join(unknown)}. The checks are: {', '.join(known)}."
+            code="unknown-check",
+            message=f"Not a check of the spec adherence checklist: {', '.join(unknown)}.",
+            remedy=f"The checks are: {', '.join(known)}.",
         )
     wanted = set(ids)
     groups = []
@@ -81,29 +86,34 @@ def _group(directory: Path) -> tuple[int, ReviewGroup]:
     group_path = directory / GROUP_FILE
     if not group_path.is_file():
         raise SmartToolCreatorError(
-            f"The checklist group at {directory} has no {GROUP_FILE}. "
-            f"Add one declaring the group's name, order, read_first, and checks, or delete {directory}."
+            code="checklist-group-file-missing",
+            message=f"The checklist group at {directory} has no {GROUP_FILE}.",
+            remedy=f"Add one declaring the group's name, order, read_first, and checks, or delete {directory}.",
         )
     frontmatter, guidance = _document(group_path)
     try:
         header = GroupFrontmatter.model_validate(frontmatter)
     except ValidationError as error:
         raise SmartToolCreatorError(
-            f"The frontmatter of {group_path} is not a checklist group: {error}. "
-            "It needs a name, an order, a read_first list, and a checks list."
+            code="checklist-group-invalid",
+            message=f"The frontmatter of {group_path} is not a checklist group: {error}.",
+            remedy="It needs a name, an order, a read_first list, and a checks list.",
         ) from None
     present = {path.stem: path for path in sorted(directory.glob(f"*{CHECK_SUFFIX}")) if path.name != GROUP_FILE}
     missing = [identifier for identifier in header.checks if identifier not in present]
     if missing:
         raise SmartToolCreatorError(
-            f"{group_path} lists checks that have no file: {', '.join(missing)}. "
-            f"Write {directory}/<id>{CHECK_SUFFIX} for each, or drop it from the group's checks."
+            code="checklist-check-file-missing",
+            message=f"{group_path} lists checks that have no file: {', '.join(missing)}.",
+            remedy=f"Write {directory}/<id>{CHECK_SUFFIX} for each, or drop it from the group's checks.",
         )
     stray = [path.name for identifier, path in present.items() if identifier not in header.checks]
     if stray:
         raise SmartToolCreatorError(
-            f"The checklist group at {directory} holds check files its {GROUP_FILE} does not list: "
-            f"{', '.join(stray)}. Add each to the group's checks, or delete the file."
+            code="checklist-check-unlisted",
+            message=f"The checklist group at {directory} holds check files its {GROUP_FILE} does not list: "
+            f"{', '.join(stray)}.",
+            remedy="Add each to the group's checks, or delete the file.",
         )
     checks = [_check(present[identifier]) for identifier in header.checks]
     return header.order, ReviewGroup(name=header.name, read_first=header.read_first, guidance=guidance, checks=checks)
@@ -116,13 +126,16 @@ def _check(path: Path) -> SpecCheck:
         header = CheckFrontmatter.model_validate(frontmatter)
     except ValidationError as error:
         raise SmartToolCreatorError(
-            f"The frontmatter of {path} is not a checklist check: {error}. "
-            "It needs a spec_file and the spec sentence the check operationalizes."
+            code="checklist-check-invalid",
+            message=f"The frontmatter of {path} is not a checklist check: {error}.",
+            remedy="It needs a spec_file and the spec sentence the check operationalizes.",
         ) from None
     if not guidance:
         raise SmartToolCreatorError(
-            f"The check at {path} carries no guidance below its frontmatter. "
-            "Write what the reviewer decides, what adheres, what deviates, and where to look, or delete the file."
+            code="checklist-check-without-guidance",
+            message=f"The check at {path} carries no guidance below its frontmatter.",
+            remedy="Write what the reviewer decides, what adheres, what deviates, and where to look, or delete the "
+            "file.",
         )
     return SpecCheck(id=path.stem, spec_file=header.spec_file, spec=header.spec, guidance=guidance)
 
@@ -132,14 +145,16 @@ def _document(path: Path) -> tuple[dict[str, object], str]:
     parts = path.read_text(encoding="utf-8").split("---", 2)
     if len(parts) != 3:
         raise SmartToolCreatorError(
-            f"{path} has no YAML frontmatter. Open the file with a '---' line, close it with another, "
-            "and write the Markdown below that."
+            code="checklist-frontmatter-missing",
+            message=f"{path} has no YAML frontmatter.",
+            remedy="Open the file with a '---' line, close it with another, and write the Markdown below that.",
         )
     frontmatter = yaml.safe_load(parts[1])
     if not isinstance(frontmatter, dict):
         raise SmartToolCreatorError(
-            f"The frontmatter of {path} is not a YAML mapping. Write it as `key: value` lines between the "
-            "'---' markers."
+            code="checklist-frontmatter-not-a-mapping",
+            message=f"The frontmatter of {path} is not a YAML mapping.",
+            remedy="Write it as `key: value` lines between the '---' markers.",
         )
     return frontmatter, parts[2].strip()
 
@@ -150,8 +165,9 @@ def _one_order_each(loaded: list[tuple[int, ReviewGroup]]) -> None:
     for order, group in loaded:
         if order in seen:
             raise SmartToolCreatorError(
-                f"The checklist groups '{seen[order]}' and '{group.name}' both declare order {order}. "
-                f"Give each group an order of its own in its {GROUP_FILE}."
+                code="checklist-order-repeated",
+                message=f"The checklist groups '{seen[order]}' and '{group.name}' both declare order {order}.",
+                remedy=f"Give each group an order of its own in its {GROUP_FILE}.",
             )
         seen[order] = group.name
 
@@ -163,7 +179,9 @@ def _one_definition_each(groups: list[ReviewGroup]) -> None:
         for check in group.checks:
             if check.id in seen:
                 raise SmartToolCreatorError(
-                    f"The check '{check.id}' is defined in both the '{seen[check.id]}' and '{group.name}' groups. "
-                    "Rename one of the two files so every check id is unique."
+                    code="checklist-check-repeated",
+                    message=f"The check '{check.id}' is defined in both the '{seen[check.id]}' and '{group.name}' "
+                    "groups.",
+                    remedy="Rename one of the two files so every check id is unique.",
                 )
             seen[check.id] = group.name

@@ -1,13 +1,16 @@
 """The contract every model-backed capability runs through, so the implementation is swappable."""
 
+from collections.abc import AsyncIterator
 from importlib.util import find_spec
 import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 from typing import Protocol
 
 from smart_tool_creator.core.skill import DISTRIBUTION, repository_url
-from smart_tool_creator.intelligence.schemas import AgentRequest, AgentResult
+from smart_tool_creator.intelligence.schemas import IMAGE_MEDIA_TYPES, AgentEvent, AgentRequest, AgentResult, Steering
 from smart_tool_creator.schemas import AGENT_PROVIDERS, AgentProvider, SmartToolCreatorError
 
 # The import each agent provider's SDK answers to; its extra is named after the agent provider.
@@ -19,22 +22,75 @@ SDK_MODULES: dict[AgentProvider, str] = {
 }
 
 
-class Intelligence(Protocol):
-    """Runs agents against models; the library depends on this contract, never on an SDK."""
+class AgentRun(Protocol):
+    """One running agent: what it does as it happens, a way to talk to it, and how it ended."""
 
-    implementation: str
-
-    def preflight(self) -> None:
-        """Raise SmartToolCreatorError naming exactly what to configure when the implementation cannot run."""
+    @property
+    def session_id(self) -> str | None:
+        """The session a later run resumes, once the agent provider has made it; None before."""
         ...
 
-    def run(self, request: AgentRequest) -> AgentResult:
-        """Run one agent to completion.
+    def events(self) -> AsyncIterator[AgentEvent]:
+        """Every event from the start, then live ones until the run ends with `terminal`."""
+        ...
+
+    async def steer(self, message: str) -> None:
+        """Send a message to the agent while it works; the implementation's `steering` says how it lands."""
+        ...
+
+    async def cancel(self) -> None:
+        """End the run and drain it, so its session can still be resumed."""
+        ...
+
+    async def result(self) -> AgentResult:
+        """Wait for the run to end.
 
         When the request carries an output schema, the result either holds a conforming
         `output` or an `error`; retry mechanics are the implementation's own business.
         """
         ...
+
+
+class Intelligence(Protocol):
+    """Runs agents against models; the library depends on this contract, never on an SDK."""
+
+    implementation: str
+    steering: Steering
+
+    def preflight(self) -> None:
+        """Raise SmartToolCreatorError naming exactly what to configure when the implementation cannot run."""
+        ...
+
+    async def start(self, request: AgentRequest) -> AgentRun:
+        """Start one agent and return once it runs; failures after that end the run with `AgentResult.error`."""
+        ...
+
+
+class RunDirectory:
+    """Where one run's agent works: the request's workspace, else a new temporary folder that is never the caller's.
+
+    An implementation makes one as its run is created, gives `path` to its SDK as the working directory, and calls
+    `remove` once the run has ended, in the one place every ending passes through: after the result, after a cancel,
+    and when the start fails. A temporary folder is gone by the time `result()` or `cancel()` returns, and `start()`
+    leaves none behind when it raises. `remove` deletes only a folder this made, never a workspace, and is safe to call
+    again. Each run without a workspace gets a folder of its own, so runs at the same time share no files.
+
+        self._directory = RunDirectory(request)
+        ...
+        finally:
+            self._directory.remove()
+    """
+
+    def __init__(self, request: AgentRequest) -> None:
+        self.temporary = request.workspace is None
+        if request.workspace is None:
+            self.path = Path(tempfile.mkdtemp(prefix=f"{DISTRIBUTION}-")).resolve()
+        else:
+            self.path = request.workspace.path.resolve()
+
+    def remove(self) -> None:
+        if self.temporary:
+            shutil.rmtree(self.path, ignore_errors=True)
 
 
 def installed(agent_provider: AgentProvider) -> bool:
@@ -47,20 +103,22 @@ def resolve_agent_provider(agent_provider: AgentProvider | None = None) -> Agent
     if agent_provider is not None:
         if not installed(agent_provider):
             raise SmartToolCreatorError(
-                f"The {agent_provider} agent provider is not installed. Install the creator with it: "
-                f"`uv tool install {_install_source(agent_provider)}`, or `uv add {_install_source(agent_provider)}` "
-                "in a project that uses the library."
+                code="agent-provider-not-installed",
+                message=f"The {agent_provider} agent provider is not installed.",
+                remedy=f"Install the creator with it: `uv tool install {_install_source(agent_provider)}`, or "
+                f"`uv add {_install_source(agent_provider)}` in a project that uses the library.",
             )
         return agent_provider
     for candidate in AGENT_PROVIDERS:
         if installed(candidate):
             return candidate
     raise SmartToolCreatorError(
-        "Model-backed capabilities need an agent provider and none is installed. Install the creator with every "
-        f"one: `uv tool install {_install_source('all')}`, or put "
+        code="no-agent-provider",
+        message="Model-backed capabilities need an agent provider and none is installed.",
+        remedy=f"Install the creator with every one: `uv tool install {_install_source('all')}`, or put "
         + " or ".join(f"[{candidate}]" for candidate in AGENT_PROVIDERS)
         + " in place of [all] for just one. Use `uv add` instead of `uv tool install` in a project that uses the "
-        "library."
+        "library.",
     )
 
 
@@ -116,6 +174,33 @@ def state_directory(agent_provider: AgentProvider) -> Path:
     else:
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
     return base / "smart-tool-creator" / agent_provider
+
+
+def agent_environment(request: AgentRequest) -> dict[str, str]:
+    """The variables the agent runs with over this process's: the request's, and its path directories ahead of PATH."""
+    variables = dict(request.environment)
+    if request.path_directories:
+        directories = [str(directory) for directory in request.path_directories]
+        inherited = os.environ.get("PATH")
+        variables["PATH"] = os.pathsep.join([*directories, inherited] if inherited else directories)
+    return variables
+
+
+def require_showable(images: list[Path]) -> None:
+    """Raise unless every image is a file of a type an agent can be shown, before a run starts with it."""
+    for image in images:
+        if image.suffix.lower() not in IMAGE_MEDIA_TYPES:
+            raise SmartToolCreatorError(
+                code="image-not-supported",
+                message=f"{image} cannot be shown to the agent.",
+                remedy=f"Pass an image ending in one of: {', '.join(IMAGE_MEDIA_TYPES)}.",
+            )
+        if not image.is_file():
+            raise SmartToolCreatorError(
+                code="image-not-found",
+                message=f"{image} is not a file.",
+                remedy="Pass the path of an image that exists.",
+            )
 
 
 def _install_source(extra: str) -> str:

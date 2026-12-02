@@ -44,11 +44,17 @@ def check_conformance(
     root = (Path.cwd() if directory is None else directory).resolve()
     if not root.is_dir():
         raise SmartToolCreatorError(
-            f"{root} is not a directory. Point --directory at a smart tool's distribution root: "
-            "the directory holding its pyproject.toml or package.json and its smart-tool.json."
+            code="not-a-directory",
+            message=f"{root} is not a directory.",
+            remedy="Point --directory at a smart tool's distribution root: the directory holding its pyproject.toml "
+            "or package.json and its smart-tool.json.",
         )
     if shutil.which("uv") is None:
-        raise SmartToolCreatorError("'uv' is not on PATH. Install it from https://docs.astral.sh/uv/ and try again.")
+        raise SmartToolCreatorError(
+            code="uv-not-installed",
+            message="'uv' is not on PATH.",
+            remedy="Install it from https://docs.astral.sh/uv/ and try again.",
+        )
 
     command = conformance_command(root, timeout)
     completed = subprocess.run(command, cwd=root, capture_output=True, text=True, env=clean_environment())
@@ -97,8 +103,9 @@ def _parse(completed: subprocess.CompletedProcess[str], command: list[str]) -> K
         stderr = completed.stderr.strip()
         tail = stderr[-STDERR_TAIL_CHARACTERS:] if stderr else "(nothing on stderr)"
         raise SmartToolCreatorError(
-            f"The conformance kit did not return a verdict (exit {completed.returncode}). "
-            f"It is fetched from {CONFORMANCE_KIT}, so check the network, that uv can run it, and that "
+            code="conformance-kit-no-verdict",
+            message=f"The conformance kit did not return a verdict (exit {completed.returncode}).",
+            remedy=f"It is fetched from {CONFORMANCE_KIT}, so check the network, that uv can run it, and that "
             f"its output contract has not changed ({CONFORMANCE_KIT_README}). "
-            f"Command, run from the tool's root: {' '.join(command)}\n{tail}"
+            f"Command, run from the tool's root: {' '.join(command)}\n{tail}",
         ) from None

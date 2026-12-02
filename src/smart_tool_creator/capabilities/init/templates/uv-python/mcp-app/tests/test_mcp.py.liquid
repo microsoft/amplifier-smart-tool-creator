@@ -1,0 +1,83 @@
+"""The app's MCP server as MCP clients and MCP Apps hosts speak to it, in process and over stdio."""
+
+from collections.abc import Iterator
+import json
+import shutil
+
+from mcp import Client, StdioServerParameters
+from mcp.client import advertise
+from mcp.server.apps import APP_MIME_TYPE, EXTENSION_ID
+from mcp.types import CallToolResult, TextContent, TextResourceContents
+import pytest
+
+from {{ package }} import lib
+from {{ package }}.capabilities.app.mcp_server import AppServer
+from {{ package }}.capabilities.app.tools import VIEW_URI
+
+MCP_APPS_HOST = [advertise(EXTENSION_ID, {"mimeTypes": [APP_MIME_TYPE]})]
+
+
+@pytest.fixture
+def app_server() -> Iterator[AppServer]:
+    served = lib.app_server()
+    yield served
+    served.close()
+
+
+def text_of(result: CallToolResult) -> str:
+    return "\n".join(block.text for block in result.content if isinstance(block, TextContent))
+
+
+async def test_a_client_without_mcp_apps_sees_only_open_app_gets_the_url_and_a_named_failure(
+    app_server: AppServer,
+) -> None:
+    async with Client(app_server.server) as client:
+        tools = (await client.list_tools()).tools
+        resources = (await client.list_resources()).resources
+        opened = await client.call_tool("open_app", {})
+        failed = await client.call_tool("draw", {})
+
+    url = app_server.open().url
+    assert [tool.name for tool in tools] == ["open_app"]
+    assert tools[0].meta == {"ui": {"resourceUri": VIEW_URI}}
+    assert resources == []
+    assert text_of(opened) == f"Give the user this URL to open the app: {url}"
+    assert opened.structured_content == {"url": url}
+    assert failed.is_error
+    assert failed.structured_content == {
+        "code": "unknown-tool",
+        "message": "'draw' is not a tool of this server.",
+        "remedy": "Call one of: open_app, read_version.",
+    }
+    assert text_of(failed) == "'draw' is not a tool of this server. Call one of: open_app, read_version."
+
+
+async def test_an_mcp_apps_host_gets_the_view_and_the_tool_it_calls(app_server: AppServer) -> None:
+    async with Client(app_server.server, extensions=MCP_APPS_HOST) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        resources = (await client.list_resources()).resources
+        [view] = (await client.read_resource(VIEW_URI)).contents
+        version = await client.call_tool("read_version", {})
+        opened = await client.call_tool("open_app", {})
+
+    assert set(tools) == {"open_app", "read_version"}
+    assert tools["open_app"].meta == {"ui": {"resourceUri": VIEW_URI}}
+    assert tools["read_version"].meta == {"ui": {"resourceUri": VIEW_URI, "visibility": ["app"]}}
+    assert [(str(resource.uri), resource.mime_type) for resource in resources] == [(VIEW_URI, APP_MIME_TYPE)]
+    assert isinstance(view, TextResourceContents)
+    assert (view.mime_type, view.text) == (APP_MIME_TYPE, lib.app_view())
+    assert version.structured_content == {"version": lib.version()}
+    assert json.loads(text_of(version)) == {"version": lib.version()}
+    assert text_of(opened) == f"The app is shown to the user inline, and at {app_server.open().url} for a browser."
+
+
+async def test_the_mcp_command_serves_the_app_over_stdio() -> None:
+    command = shutil.which("{{ name }}")
+    assert command is not None
+
+    async with Client(StdioServerParameters(command=command, args=["mcp"])) as client:
+        tools = (await client.list_tools()).tools
+        opened = await client.call_tool("open_app", {})
+
+    assert [tool.name for tool in tools] == ["open_app"]
+    assert text_of(opened).startswith("Give the user this URL to open the app: http://127.0.0.1:")

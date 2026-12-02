@@ -14,6 +14,7 @@ Install:
 {% endif %}{% if agent_providers contains "amplifier-agent" %}- [Model provider credentials](https://github.com/microsoft/amplifier-agent/blob/main/docs/providers.md), such as `OPENAI_API_KEY`, for intelligent features through the `amplifier-agent` agent provider.
 {% endif %}{% if agent_providers contains "codex" %}- [Codex CLI](https://github.com/openai/codex) [signed in](https://developers.openai.com/codex/auth) with ChatGPT or an API key, for intelligent features through the `codex` agent provider.
 {% endif %}{% if agent_providers contains "claude" %}- [`ANTHROPIC_API_KEY` or a cloud provider's credentials](https://code.claude.com/docs/en/agent-sdk/quickstart), for intelligent features through the `claude` agent provider.
+{% endif %}{% if mcp_app %}- [pnpm](https://pnpm.io/installation) and [Node.js](https://nodejs.org/) 22 or newer, only to change the app in `app/`.
 {% endif %}
 ### Initial Setup
 
@@ -51,12 +52,6 @@ Create uv virtual environment and install dependencies:
 uv sync --frozen --all-extras --all-groups
 ```
 
-To update dependencies and the lock file:
-
-```bash
-uv sync -U --all-extras --all-groups
-```
-
 Lint code:
 
 ```bash
@@ -80,10 +75,32 @@ Run tests:
 ```bash
 uv run pytest
 ```
+{% if mcp_app %}
+#### App Development
 
+`app/` holds the frontend of the tool's MCP App, in Vite, TypeScript, React, and Tailwind. It builds into `src/{{ package }}/capabilities/app/static/`, which is committed so the tool runs with no Node.
+
+Install dependencies:
+
+```bash
+pnpm --dir app install --frozen-lockfile
+```
+
+Lint, format, and type check:
+
+```bash
+pnpm --dir app check
+```
+
+Check and build everything, then commit the built files with the change:
+
+```bash
+uv run build-app.py
+```
+{% endif %}
 #### References
 
-`reference/` holds gitignored clones of the repositories worth reading while developing this tool. `uv run setup-for-dev.py` clones any that are missing.
+`reference/` holds gitignored clones of the repositories worth reading while developing this tool. `uv run setup-for-dev.py` clones any that are missing and moves each one present to its branch's latest commit.
 
 #### Conformance
 
@@ -93,3 +110,29 @@ The outer `uv run` puts this project's `{{ name }}` on `PATH` for the kit to inv
 ```bash
 uv run -- uv run --no-project https://raw.githubusercontent.com/microsoft/amplifier-smart-tools/main/conformance/run.py .
 ```
+
+## Dependency updates
+
+To update dependencies and the lock file:
+
+```bash
+uv sync -U --all-extras --all-groups
+```
+
+{{ title }} is also a library, so its dependency ranges are wide and leave room for the projects that install it. Do not pin a dependency. Keep each floor unless a release within the range breaks the tool or the code uses a feature from a newer release. When a new major is out, try it and raise the cap if the checks pass.
+
+Verify the floors in a throwaway copy of the repository:
+
+```bash
+uv lock --resolution lowest-direct
+uv sync --frozen --all-extras --all-groups
+uv run --frozen pytest
+```
+
+`--frozen` keeps `uv run` on that lock; without it, uv resolves again to the newest releases.
+{%- if skill %}
+
+## Version
+
+The version in `pyproject.toml` and `metadata.version` in `skills/{{ name }}/SKILL.md` change together; `tests/test_agent_skill.py` holds them equal.
+{%- endif %}

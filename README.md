@@ -73,7 +73,10 @@ uv tool uninstall amplifier-smart-tool-creator
 # Print the tool's manifest as JSON
 smart-tool-creator manifest
 
-# Scaffold a new smart tool into ./incident-postmortem, optionally with an Agent Skill and the repository it will be pushed to. Specify a specific directory with --directory
+# List the models the model-backed capabilities can run on
+smart-tool-creator list-intelligence-models
+
+# Scaffold a new smart tool into ./incident-postmortem, optionally with an Agent Skill and the repository it will be pushed to. Specify a specific directory with --directory, and add --mcp-app for an MCP App
 smart-tool-creator init incident-postmortem --description "Writes, reviews, and tracks blameless postmortems from your incident platform's records" --skill --repository https://github.com/org/incident-postmortem
 
 # Run the conformance kit against a smart tool

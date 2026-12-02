@@ -171,9 +171,6 @@ venv.bak/
 # Rope project settings
 .ropeproject
 
-# mkdocs documentation
-/site
-
 # mypy
 .mypy_cache/
 .dmypy.json
@@ -223,3 +220,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Generated website
+_site/
+{% if mcp_app %}
+# The app's dependencies
+node_modules/
+{% endif -%}

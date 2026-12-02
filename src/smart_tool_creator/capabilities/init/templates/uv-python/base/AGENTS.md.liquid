@@ -8,14 +8,14 @@ This is a Smart Tool that must conform to Microsoft's [Amplifier Smart Tool Spec
 - The library is the tool. Every capability lives in the library and is reachable from `lib.py`. The CLI and any other surface are thin wrappers: argument parsing and I/O conventions, then a call into the library. Capability that exists only in a wrapper is a defect.
 - Each domain capability lives in `capabilities/<name>/`, with its prompts and templates beside its code. `lib.py` imports it and is the only place that does. `core/` holds only what every smart tool has: the manifest and the skill.
 {%- if agent_providers != empty %}
-- Deterministic capabilities run with no model provider configured. Model-backed capabilities go through the `Intelligence` interface, never an SDK directly, and their help text says they are model-backed. They take `agent_provider`, `model`, and `reasoning_effort` as parameters and resolve the implementation and model with `select_intelligence`, so the model defaults to the agent provider's entry in `DEFAULT_INTELLIGENCE_MODELS` from `schemas.py`; never hardcode a model name.
+- Deterministic capabilities run with no model provider configured. Model-backed capabilities go through the `Intelligence` interface, never an SDK directly, and their help text says they are model-backed. They take `agent_provider`, `model`, and `reasoning_effort` as parameters and resolve the implementation and model with `select_intelligence`, so the model defaults to the agent provider's entry in `DEFAULT_INTELLIGENCE_MODELS` from `schemas.py`; never hardcode a model name. A model-backed library function is `async def` and cancels its run if it is interrupted.
 {%- else %}
 - Every capability is deterministic and runs with no model provider configured. A model-backed capability needs an intelligence layer, an `Intelligence` interface it runs through instead of an SDK directly; this tool has none to build on.
 {%- endif %}
-- A capability is its code, a row in `CAPABILITIES`, and a `skill_<capability>.md` beside that code carrying its arguments, a worked invocation, and its result. `<command> --help` renders that skill, `<command> -h` stays the terse generated summary, and the tool's own skill stays a router pointing at both.
-- Failures name what went wrong and how to fix it. The caller is usually an agent.
+- A capability is its code, a row in `CAPABILITIES`, and a `skill_<capability>.md` in the `skills/` folder beside that code carrying its arguments, a worked invocation, and its expected result. `<command> --help` renders that skill, `<command> -h` stays the terse generated summary, and the tool's own skill stays a router pointing at both.
+- Failures name what went wrong and how to fix it. These should be surfaced when the library or other surface is used. Listing all possible failures in skills or docs is not appropriate. The caller is usually an agent.
 - The `Repository` URL under `[project.urls]` in `pyproject.toml` is the tool's canonical source: `--help` carries it, so an agent that can run the tool but not read its files still finds the docs, and every install instruction in `README.md`, `SMART_TOOL.md`, and the skill is built on it. If it is still the `<owner>` placeholder, replace it everywhere it appears once the remote exists.
-- Never modify this file unless explictly told.
+- Never modify this file unless explicitly told.
 
 ## Writing Style
 
@@ -47,6 +47,26 @@ This is a Smart Tool that must conform to Microsoft's [Amplifier Smart Tool Spec
 - To learn about how packages work, you should read from the relevant source code. This is especially important when determining which types to use.
 - Run `prek run --all-files` when you are done with code changes and fix everything it reports; it runs the lock, lint, format, and type checks.
 - NEVER add a bare `*,` keyword-only marker to a function signature. Write plain positional-or-keyword parameters and call them by keyword.
+{%- if mcp_app %}
+
+## The app
+
+- The app adds no capability. Each thing the view does is a tool in `capabilities/app/tools.py` that calls one library function.
+- `open_app` returns useful text. A host that cannot render the view still gets an answer.
+- The app does not start unless a person or an agent asks for it.
+
+### Its look
+
+The app starts with Tailwind's default theme and no design. Give it a look.
+- Decide the look before you build screens: colors, type sizes, spacing, and a small set of components, each defined in one place.
+- Put your own theme in `@theme` in `app/src/index.css`. The default palette is a start, not a look.
+- Keep the light and dark switch. Each color needs a value for both.
+- Choose one: keep your own palette in every host, or take the host's style variables.
+- Fonts and images go inside the build. The view is one file, and the host blocks network loads unless the view resource allows the domain.
+- Two apps that made different choices:
+  https://github.com/microsoft/amplifier-smart-tool-reality-check
+  https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe
+{%- endif %}
 
 ## Key Files
 
@@ -57,7 +77,7 @@ This is a Smart Tool that must conform to Microsoft's [Amplifier Smart Tool Spec
 
 `reference/` holds the repositories to read rather than recall while developing this tool.
 They are shallow clones of the main branch only, always gitignored, and never discovered by tests, formatters, or type checks.
-`uv run setup-for-dev.py` clones any that are missing, so a fresh clone of this repository recovers them.
+`uv run setup-for-dev.py` clones any that are missing and moves each one present to its branch's latest commit, so a fresh clone of this repository recovers them.
 The repositories are (add to the list as more are needed, the one exception to modifying this file):
 {% for reference in references %}
 - {{ reference }}{% endfor %}

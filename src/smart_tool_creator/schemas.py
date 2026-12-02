@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 from pydantic import BaseModel, Field
 
@@ -8,29 +8,108 @@ AgentProvider = Literal["copilot", "amplifier-agent", "codex", "claude"]
 # Also the order an agent provider is picked in when none is named.
 AGENT_PROVIDERS: tuple[AgentProvider, ...] = ("copilot", "amplifier-agent", "codex", "claude")
 
-DEFAULT_INTELLIGENCE_MODEL = "gpt-6.1-sol"
+DEFAULT_INTELLIGENCE_MODEL = "gpt-6.2-sol"
 DEFAULT_INTELLIGENCE_MODELS: dict[AgentProvider, str] = {
     "copilot": DEFAULT_INTELLIGENCE_MODEL,
-    "amplifier-agent": "openai/gpt-6.1-sol",
-    "codex": "gpt-6.1-sol",
+    "amplifier-agent": "openai/gpt-6.2-sol",
+    "codex": "gpt-6.2-sol",
     "claude": "claude-opus-5-5",
 }
-DEFAULT_INTELLIGENCE_REASONING_EFFORT: ReasoningEffort = "medium"
+DEFAULT_INTELLIGENCE_REASONING_EFFORT: ReasoningEffort = "high"
 DEFAULT_REVIEW_MODELS: dict[AgentProvider, str] = {
-    "copilot": "gpt-6.1-sol",
-    "amplifier-agent": "openai/gpt-6.1-sol",
-    "codex": "gpt-6.1-sol",
+    "copilot": "gpt-6.2-sol",
+    "amplifier-agent": "openai/gpt-6.2-sol",
+    "codex": "gpt-6.2-sol",
     "claude": "claude-opus-5-5",
 }
-DEFAULT_REVIEW_REASONING_EFFORT: ReasoningEffort = "medium"
+DEFAULT_REVIEW_REASONING_EFFORT: ReasoningEffort = "high"
 DEFAULT_PROBE_TIMEOUT_SECONDS = 20.0
+
+
+class IntelligenceModel(BaseModel):
+    """One model the model-backed capabilities run on, and the reasoning efforts it takes."""
+
+    agent_provider: AgentProvider
+    id: str = Field(description="The agent provider's own model ID")
+    label: str
+    reasoning_efforts: list[ReasoningEffort]
+    vision: bool = Field(description="Whether the model can be shown images")
+
+
+REASONING_EFFORTS: list[ReasoningEffort] = list(get_args(ReasoningEffort))
+# The models the model-backed capabilities support and recommend, not a mirror of what an agent provider offers.
+# `init` lists the same ones in every tool it scaffolds. Each agent provider's default models are among its own here.
+INTELLIGENCE_MODELS: tuple[IntelligenceModel, ...] = tuple(
+    IntelligenceModel(
+        agent_provider=agent_provider, id=model_id, label=label, reasoning_efforts=reasoning_efforts, vision=True
+    )
+    for agent_provider, model_id, label, reasoning_efforts in (
+        ("copilot", "gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
+        ("copilot", "gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
+        ("copilot", "gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
+        ("copilot", "gpt-6.1-terra", "GPT-6.1 Terra", REASONING_EFFORTS),
+        ("copilot", "gpt-6-astra", "GPT-6 Astra", REASONING_EFFORTS),
+        ("copilot", "gpt-6-luna", "GPT-6 Luna", REASONING_EFFORTS),
+        ("copilot", "claude-sonnet-5.5", "Claude Sonnet 5.5", REASONING_EFFORTS),
+        ("copilot", "claude-opus-5.5", "Claude Opus 5.5", REASONING_EFFORTS),
+        # Copilot Fusion runs on Copilot's `auto` model and sets its own reasoning, so it takes no reasoning effort.
+        ("copilot", "balance", "Copilot Fusion Standard", []),
+        ("copilot", "hydrafusion", "Copilot Fusion High", []),
+        ("copilot", "hydrafusion-max", "Copilot Fusion Max", []),
+        ("amplifier-agent", "openai/gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
+        ("amplifier-agent", "openai/gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
+        ("amplifier-agent", "openai/gpt-6-astra", "GPT-6 Astra", REASONING_EFFORTS),
+        ("amplifier-agent", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5", REASONING_EFFORTS),
+        ("amplifier-agent", "anthropic/claude-opus-5-5", "Claude Opus 5.5", REASONING_EFFORTS),
+        ("codex", "gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
+        ("codex", "gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
+        ("codex", "gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
+        ("codex", "gpt-6.1-terra", "GPT-6.1 Terra", REASONING_EFFORTS),
+        ("codex", "gpt-6-astra", "GPT-6 Astra", REASONING_EFFORTS),
+        ("codex", "gpt-6-luna", "GPT-6 Luna", REASONING_EFFORTS),
+        ("claude", "claude-sonnet-5-5", "Claude Sonnet 5.5", REASONING_EFFORTS),
+        ("claude", "claude-opus-5-5", "Claude Opus 5.5", REASONING_EFFORTS),
+        ("claude", "claude-fable-5-2", "Claude Fable 5.2", REASONING_EFFORTS),
+    )
+)
+
+
+class IntelligenceChoice(BaseModel):
+    """What runs a model-backed capability: the agent provider, the model, and the reasoning effort."""
+
+    agent_provider: AgentProvider
+    model: str
+    reasoning_effort: ReasoningEffort
+
+
+class IntelligenceModels(BaseModel):
+    """The models to pick from for the model-backed capabilities."""
+
+    models: list[IntelligenceModel] = Field(description="Those of the agent providers that are installed")
+    default: IntelligenceChoice = Field(
+        description="What a model-backed capability runs with when given no agent provider, model, or reasoning effort"
+    )
+
 
 SEMVER_PATTERN = r"^\d+\.\d+\.\d+$"
 SLUG_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
 
 class SmartToolCreatorError(Exception):
-    """Raised for any failure the library can name and explain how to fix."""
+    """Raised for any failure the library can name and explain how to fix.
+
+    `code` is stable and kebab-case, for a caller to branch on; `message` says what went wrong and `remedy` how to
+    fix it.
+    """
+
+    def __init__(self, code: str, message: str, remedy: str) -> None:
+        super().__init__(code, message, remedy)
+        self.code = code
+        self.message = message
+        self.remedy = remedy
+
+    def __str__(self) -> str:
+        return f"{self.message} {self.remedy}"
 
 
 # region: Manifest
@@ -70,7 +149,7 @@ class Capability(NamedTuple):
     summary: str
     model_backed: bool
     skill: str  # the capability's skill body, a Markdown file relative to the skill directory
-    resources: tuple[str, ...] = ()  # the files that skill refers to, relative to the skill directory
+    resources: tuple[str, ...] = ()  # the files and folders that skill refers to, relative to the skill directory
 
 
 # endregion

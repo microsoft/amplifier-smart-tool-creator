@@ -11,9 +11,33 @@ DISTRIBUTION = "{{ name }}"
 
 # One table drives the skill's capability list, so it cannot drift from what the CLI exposes.
 # Every capability added to the library gets a row here, naming the capability's own skill:
-# the Markdown beside its code, at `capabilities/<name>/skill_<capability>.md`.
+# the Markdown in the `skills/` folder beside its code, at `capabilities/<name>/skills/skill_<capability>.md`.
 CAPABILITIES = (
-    Capability("manifest", "Print the tool's manifest as JSON.", model_backed=False, skill="core/skill_manifest.md"),
+    Capability(
+        "manifest", "Print the tool's manifest as JSON.", model_backed=False, skill="core/skills/skill_manifest.md"
+    ),
+{%- if agent_providers != empty %}
+    Capability(
+        "list-intelligence-models",
+        "Print the models the model-backed capabilities run on, with their reasoning efforts, as JSON.",
+        model_backed=False,
+        skill="capabilities/intelligence_models/skills/skill_list_intelligence_models.md",
+    ),
+{%- endif %}
+{%- if mcp_app %}
+    Capability(
+        "app",
+        "Serve the app in a browser page on this machine and print its URL.",
+        model_backed=False,
+        skill="capabilities/app/skills/skill_app.md",
+    ),
+    Capability(
+        "mcp",
+        "Serve the app over stdio as an MCP App, so a host that renders MCP Apps shows it to the person.",
+        model_backed=False,
+        skill="adapters/skills/skill_mcp.md",
+    ),
+{%- endif %}
 )
 
 # Paths relative to the skill directory. Both ship inside the package, so both resolve after installation.
@@ -45,7 +69,11 @@ def capability(name: str) -> Capability:
         if entry.name == name:
             return entry
     known = ", ".join(entry.name for entry in CAPABILITIES)
-    raise {{ error_class }}(f"'{name}' is not a capability of this tool. The capabilities are: {known}.")
+    raise {{ error_class }}(
+        code="unknown-capability",
+        message=f"'{name}' is not a capability of this tool.",
+        remedy=f"Name one of: {known}.",
+    )
 
 
 def skill_resources() -> list[str]:
@@ -114,12 +142,13 @@ def _document(name: str, header: list[str], heading: str, body: list[str], resou
 
 
 def _installed(paths: tuple[str, ...]) -> list[str]:
-    """The given paths, checked against the installed package so a skill can never name a file that is not there."""
+    """The given paths, checked against the installed package so a skill can never name a path that is not there."""
     root = skill_directory()
-    missing = [path for path in paths if not (root / path).is_file()]
+    missing = [path for path in paths if not (root / path).exists()]
     if missing:
         raise {{ error_class }}(
-            f"The skill names files that are not in the installed package: {', '.join(missing)}. "
-            f"Ship them under {root} or drop them from the skill."
+            code="skill-file-missing",
+            message=f"The skill names paths that are not in the installed package: {', '.join(missing)}.",
+            remedy=f"Ship them under {root} or drop them from the skill.",
         )
     return list(paths)

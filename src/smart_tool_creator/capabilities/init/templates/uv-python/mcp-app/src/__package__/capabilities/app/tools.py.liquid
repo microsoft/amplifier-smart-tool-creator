@@ -1,0 +1,24 @@
+"""What the app's MCP server offers: the tool that opens the app, the tool its view calls, and the view."""
+
+from mcp.server.apps import APP_MIME_TYPE
+from mcp.types import Resource, Tool, ToolAnnotations
+
+VIEW_URI = "ui://{{ name }}/app"
+OPEN_APP = Tool(
+    name="open_app",
+    description="Show the {{ title }} app to the user and return its browser URL. Hosts that render MCP Apps show it "
+    "inline. Calling it again returns the same URL.",
+    input_schema={"type": "object", "properties": {}},
+    # It serves a page on 127.0.0.1 and destroys nothing, so hosts that gate tools on these hints call it unasked.
+    annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+    _meta={"ui": {"resourceUri": VIEW_URI}},
+)
+READ_VERSION = Tool(
+    name="read_version",
+    description="The tool's version. Called by the view.",
+    input_schema={"type": "object", "properties": {}},
+    # Only the view calls it, so no model is shown it.
+    _meta={"ui": {"resourceUri": VIEW_URI, "visibility": ["app"]}},
+)
+VIEW_TOOLS = [READ_VERSION]
+VIEW = Resource(uri=VIEW_URI, name="{{ title }} app", mime_type=APP_MIME_TYPE)

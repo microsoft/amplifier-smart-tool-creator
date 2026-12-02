@@ -139,3 +139,7 @@ bad invocation. Never treat an empty result as success.
 Import the library from Python. Shell out to the CLI from anything that cannot import
 Python in-process: a shell script, a CI job, or an agent that can run commands but not
 load a Python object. Both reach the same capabilities.
+{%- if mcp_app %}
+To show a person the tool's work, open the app: `{{ name }} app` serves it in a browser, and
+`{{ name }} mcp` serves it to a host that renders MCP Apps. It adds no capability.
+{%- endif %}

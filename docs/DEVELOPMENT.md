@@ -9,6 +9,7 @@ Install:
 - [Git](https://git-scm.com/)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.9.17 or newer: Manages Python environments. Older versions cannot read the project's relative `exclude-newer` setting.
 - [prek](https://github.com/j178/prek): Used for precommit hooks. Recommended to install through PyPI/uv with `uv tool install prek`. Use `uv tool upgrade prek` to update it.
+- [pnpm](https://pnpm.io/installation) and [Node.js](https://nodejs.org/) 22 or newer: the test suite scaffolds a tool with `--mcp-app`, which builds its app with them.
 - [GitHub CLI](https://cli.github.com/) for intelligence features with GitHub Copilot.
 - [GitHub Copilot subscription](https://github.com/github/copilot-cli#prerequisites) for intelligent features through the `copilot` agent provider.
 - [Model provider credentials](https://github.com/microsoft/amplifier-agent/blob/main/docs/providers.md), such as `OPENAI_API_KEY`, for intelligent features through the `amplifier-agent` agent provider.
@@ -67,8 +68,24 @@ Smart Tool Creator is also a library, so its dependency ranges leave room for th
 ```bash
 uv lock --resolution lowest-direct
 uv sync --frozen --all-extras --all-groups
-uv run pytest
+uv run --frozen pytest
 ```
+
+`--frozen` keeps `uv run` on that lock; without it, uv resolves again to the newest releases.
+
+`src/smart_tool_creator/intelligence/` is the `uv-python` intelligence templates rendered for this tool with every agent provider, so a change to one goes to the other. The models `list-intelligence-models` lists, `INTELLIGENCE_MODELS` in `schemas.py`, are also the ones `init` writes into every tool it scaffolds.
+
+The app template's JavaScript dependencies (`mcp-app/app/` in the `uv-python` templates) are updated in a tool scaffolded from it:
+
+```bash
+uv run smart-tool-creator init app-deps --description "Updates the app template's dependencies" --no-agent-providers --mcp-app --directory <temporary folder>/app-deps
+cd <temporary folder>/app-deps/app
+pnpm update
+cd ..
+uv run build-app.py
+```
+
+Copy its `app/package.json` and `app/pnpm-lock.yaml` back into the template, then run the tests.
 
 Lint code:
 

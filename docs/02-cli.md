@@ -3,7 +3,8 @@
 The CLI is a thin wrapper over the [library](01-library.md): one command per capability, taking the same arguments under the same names, and doing nothing the library does not. 
 What each argument means and what a capability returns or raises is documented there. This page covers only what the CLI adds: the invocation shape, and what reaches stdout, stderr, and the exit code.
 
-Results go to stdout and diagnostics to stderr. A failure the library can name prints its message to stderr and exits 1; a bad invocation exits 2.
+Results go to stdout and diagnostics to stderr. A failure the library can name prints its message and remedy to stderr and exits 1; a bad invocation exits 2.
+Ctrl-C cancels a model-backed command's agents.
 
 ## Help
 
@@ -25,10 +26,18 @@ smart-tool-creator manifest
 
 `lib.load_manifest()`, printed as JSON.
 
+## smart-tool-creator list-intelligence-models
+
+```bash
+smart-tool-creator list-intelligence-models
+```
+
+`lib.list_intelligence_models()`, printed as JSON.
+
 ## smart-tool-creator init
 
 ```bash
-smart-tool-creator init NAME --description TEXT [--directory PATH] [--language uv-python] [--agent-provider copilot|amplifier-agent|codex|claude]... [--no-agent-providers] [--skill] [--repository URL]
+smart-tool-creator init NAME --description TEXT [--directory PATH] [--language uv-python] [--agent-provider copilot|amplifier-agent|codex|claude]... [--no-agent-providers] [--skill] [--repository URL] [--mcp-app]
 ```
 
 `lib.init(name, description, ...)` with `NAME` positional and every other argument an option of the same name, except `agent_providers`: each `--agent-provider` adds one, every one when none is given, and `--no-agent-providers` passes an empty list. 
@@ -48,7 +57,7 @@ Exits 1 when the verdict is `FAIL`.
 ## smart-tool-creator check-spec-adherence
 
 ```bash
-smart-tool-creator check-spec-adherence [--directory PATH] [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort medium]
+smart-tool-creator check-spec-adherence [--directory PATH] [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high]
 ```
 
 `lib.check_spec_adherence(directory, checks, ...)` with `--check` repeated once per id. 
@@ -59,7 +68,7 @@ Exits 1 in either case: the kit failed, or any finding deviates.
 ## smart-tool-creator add-smart-capability
 
 ```bash
-smart-tool-creator add-smart-capability REQUEST [--directory PATH] [--context TEXT]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort medium]
+smart-tool-creator add-smart-capability REQUEST [--directory PATH] [--context TEXT]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high]
 ```
 
 `lib.add_smart_capability(request, ...)` with `REQUEST` positional and `--context` repeated once per entry. 

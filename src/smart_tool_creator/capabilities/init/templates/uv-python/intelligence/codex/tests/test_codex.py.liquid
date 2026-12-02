@@ -1,68 +1,125 @@
-"""Drives the Codex adapter with the SDK's client faked, so neither a Codex sign-in nor a model is needed."""
+"""Drives the Codex adapter with the SDK's client faked, so neither a Codex sign-in nor a network is needed."""
 
 import asyncio
-from collections.abc import Callable
-import json
+from collections.abc import AsyncIterator, Callable
+import os
 from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 from typing import Any
 
-import jsonschema
 import pytest
 
 pytest.importorskip("openai_codex")
 
-from openai_codex import ApprovalMode, Sandbox, TurnResult
-from openai_codex.types import GetAccountResponse, TurnError, TurnStatus
+from openai_codex import ApprovalMode, CodexConfig, InvalidRequestError, LocalImageInput, Sandbox, TextInput
+from openai_codex.generated.notification_registry import NOTIFICATION_MODELS
+from openai_codex.models import Notification
+from openai_codex.types import GetAccountResponse, ReasoningEffort
 
 from {{ package }}.intelligence import codex as adapter
-from {{ package }}.intelligence.codex import CodexIntelligence, parse_answer, to_strict, without_added_nulls
-from {{ package }}.intelligence.schemas import AgentRequest, HostWorkspace
-from {{ package }}.intelligence.submission import MAX_INVALID_SUBMISSIONS, reanswer_prompt
+from {{ package }}.intelligence.codex import CodexIntelligence, to_strict, without_added_nulls
+from {{ package }}.intelligence.schemas import AgentEvent, AgentRequest, HostWorkspace, McpServer
 from {{ package }}.schemas import {{ error_class }}
 
-SESSION = "fake-thread"
-SCHEMA: dict[str, Any] = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
-OPTIONAL: dict[str, Any] = {
+THREAD = "fake-thread"
+SCHEMA = {
     "type": "object",
-    "properties": {"name": {"type": "string"}, "steps": {"type": "array", "items": {"$ref": "#/$defs/Step"}}},
-    "required": ["steps"],
-    "$defs": {
-        "Step": {
-            "type": "object",
-            "properties": {"command": {"type": "string"}, "reason": {"type": "string"}},
-            "required": ["command"],
-        }
-    },
+    "properties": {"score": {"type": "integer", "maximum": 100}, "note": {"type": "string"}},
+    "required": ["score"],
+    "additionalProperties": False,
 }
 
 
-def completed(text: str | None, status: TurnStatus = TurnStatus.completed, error: str | None = None) -> TurnResult:
-    return TurnResult(
-        id="turn",
-        status=status,
-        error=TurnError(message=error) if error is not None else None,
-        started_at=None,
-        completed_at=None,
-        duration_ms=None,
-        final_response=text,
-        items=[],
-        usage=None,
-    )
+def notification(method: str, params: dict[str, Any]) -> Notification:
+    return Notification(method=method, payload=NOTIFICATION_MODELS[method].model_validate(params))
 
 
-class FakeHandle:
-    def __init__(self, result: TurnResult | None) -> None:
-        self.result = result
-        self.interrupted = asyncio.Event()
+def item(state: str, payload: dict[str, Any]) -> Notification:
+    params = {"item": payload, "threadId": THREAD, "turnId": "t", f"{state}AtMs": 1_000}
+    return notification(f"item/{state}", params)
 
-    async def run(self) -> TurnResult:
-        if self.result is None:
-            await self.interrupted.wait()
-            self.result = completed(None, TurnStatus.interrupted)
-        return self.result
+
+def message(text: str) -> Notification:
+    return item("completed", {"id": "msg_1", "type": "agentMessage", "phase": "final_answer", "text": text})
+
+
+def command(exit_code: int | None = None, output: str = "") -> dict[str, Any]:
+    started: dict[str, Any] = {"id": "exec-1", "type": "commandExecution", "command": "/bin/bash -lc 'echo hi'", "cwd": "/work"}
+    started |= {"commandActions": [{"command": "echo hi", "type": "unknown"}], "status": "inProgress"}
+    if exit_code is None:
+        return started
+    status = "completed" if exit_code == 0 else "failed"
+    return started | {"status": status, "exitCode": exit_code, "aggregatedOutput": output}
+
+
+def usage(last_input: int, total: int) -> Notification:
+    def counts(input_tokens: int, total_tokens: int) -> dict[str, int]:
+        return {
+            "inputTokens": input_tokens,
+            "outputTokens": 2,
+            "cachedInputTokens": 3,
+            "cacheWriteInputTokens": 0,
+            "reasoningOutputTokens": 1,
+            "totalTokens": total_tokens,
+        }
+
+    usage_ = {"last": counts(last_input, last_input + 2), "total": counts(0, total)}
+    return notification("thread/tokenUsage/updated", {"threadId": THREAD, "turnId": "t", "tokenUsage": usage_})
+
+
+def turn_completed(status: str = "completed", error: str | None = None) -> Notification:
+    turn: dict[str, Any] = {"id": "t", "items": [], "status": status}
+    if error is not None:
+        turn["error"] = {"message": error}
+    return notification("turn/completed", {"threadId": THREAD, "turn": turn})
+
+
+class FakeTurn:
+    """One turn whose notifications are queued by a script, by a steer, or by an interrupt."""
+
+    def __init__(self, world: "FakeWorld") -> None:
+        self._world = world
+        self._queue: asyncio.Queue[Notification] = asyncio.Queue()
+        self.ended = False
+        self.after_steer: list[Notification] = []
+        # The turn ends just as a steer goes out, so the steer is refused the way the runtime refuses it.
+        self.ends_on_steer = False
+
+    def emit(self, *notifications: Notification) -> None:
+        for each in notifications:
+            self._queue.put_nowait(each)
+
+    async def stream(self) -> AsyncIterator[Notification]:
+        while True:
+            each = await self._queue.get()
+            yield each
+            if each.method == "turn/completed":
+                self.ended = True
+                return
+
+    async def steer(self, input: str) -> None:
+        self._world.steers.append(input)
+        if self.ended:
+            raise InvalidRequestError(-32600, "no active turn to steer")
+        self.emit(*self.after_steer)
+        if self.ends_on_steer:
+            raise InvalidRequestError(-32600, "no active turn to steer")
 
     async def interrupt(self) -> None:
-        self.interrupted.set()
+        self._world.interrupts += 1
+        self.emit(turn_completed("interrupted"))
+
+
+Script = Callable[[FakeTurn], None]
+
+
+def answers(text: str) -> Script:
+    return lambda turn: turn.emit(message(text), turn_completed())
+
+
+def keeps_working(turn: FakeTurn) -> None:
+    turn.emit(item("started", command()), message("Working."))
 
 
 class FakeThread:
@@ -70,299 +127,351 @@ class FakeThread:
         self.id = thread_id
         self._world = world
 
-    async def turn(self, prompt: str, effort: Any, output_schema: dict[str, Any] | None) -> FakeHandle:
-        self._world.prompts.append(prompt)
-        self._world.turns.append({"effort": effort, "output_schema": output_schema})
-        handle = FakeHandle(self._world.results.pop(0))
-        self._world.handles.append(handle)
-        return handle
+    async def turn(self, input: Any, **options: Any) -> FakeTurn:
+        self._world.turns.append((input, options))
+        turn = FakeTurn(self._world)
+        self._world.scripts.pop(0)(turn)
+        return turn
+
+    async def read(self) -> SimpleNamespace:
+        return SimpleNamespace(thread=SimpleNamespace(path=self._world.rollout))
 
 
 class FakeWorld:
     """Stands in for AsyncCodex and records what the adapter asked of it."""
 
-    def __init__(self, *results: TurnResult | None, account: GetAccountResponse | None = None) -> None:
-        self.results = list(results)
-        self.account = account
-        self.started: list[dict[str, Any]] = []
-        self.resumed: list[tuple[str, dict[str, Any]]] = []
-        self.prompts: list[str] = []
-        self.turns: list[dict[str, Any]] = []
-        self.handles: list[FakeHandle] = []
+    def __init__(self, *scripts: Script) -> None:
+        self.scripts = list(scripts)
+        self.configs: list[CodexConfig | None] = []
+        self.thread_options: list[dict[str, Any]] = []
+        self.resumed: list[str] = []
+        self.turns: list[tuple[Any, dict[str, Any]]] = []
+        self.steers: list[str] = []
+        self.interrupts = 0
+        self.closed = 0
+        self.rollout: str | None = None
+        self.start_failure: Exception | None = None
+        self.thread_failure: Exception | None = None
         self.directories_existed: list[bool] = []
+        self.account: GetAccountResponse | Exception = GetAccountResponse(requires_openai_auth=False)
 
-    def codex(self) -> Any:
+    def codex(self, config: CodexConfig | None = None) -> Any:
         world = self
+        world.configs.append(config)
 
         class Codex:
             async def __aenter__(self) -> "Codex":
+                if world.start_failure is not None:
+                    raise world.start_failure
                 return self
 
-            async def __aexit__(self, *exc: object) -> None:
-                pass
+            async def __aexit__(self, *_: object) -> None:
+                world.closed += 1
 
-            async def account(self) -> GetAccountResponse | None:
+            async def account(self) -> GetAccountResponse:
+                if isinstance(world.account, Exception):
+                    raise world.account
                 return world.account
 
             async def thread_start(self, **options: Any) -> FakeThread:
-                world.started.append(options)
-                world.directories_existed.append(Path(options["cwd"]).is_dir())
-                return FakeThread(world, SESSION)
+                if world.thread_failure is not None:
+                    raise world.thread_failure
+                return world.opened(options, THREAD)
 
             async def thread_resume(self, thread_id: str, **options: Any) -> FakeThread:
-                world.resumed.append((thread_id, options))
-                return FakeThread(world, thread_id)
+                world.resumed.append(thread_id)
+                return world.opened(options, thread_id)
 
         return Codex()
+
+    def opened(self, options: dict[str, Any], thread_id: str) -> FakeThread:
+        self.thread_options.append(options)
+        self.directories_existed.append(Path(options["cwd"]).is_dir())
+        return FakeThread(self, thread_id)
 
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeWorld]:
-    def install(*results: TurnResult | None, account: GetAccountResponse | None = None) -> FakeWorld:
-        fake = FakeWorld(*results, account=account)
+    def install(*scripts: Script) -> FakeWorld:
+        fake = FakeWorld(*scripts)
         monkeypatch.setattr(adapter, "AsyncCodex", fake.codex)
         return fake
 
     return install
 
 
+@pytest.fixture
+def temporary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Where a run without a workspace makes its folder, with the caller working somewhere else."""
+    (tmp_path / "temporary").mkdir()
+    (tmp_path / "caller").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temporary"))
+    monkeypatch.chdir(tmp_path / "caller")
+    return tmp_path / "temporary"
+
+
 def request(workspace: Path | None = None, **fields: Any) -> AgentRequest:
-    return AgentRequest(
-        prompt="Do the work.",
-        model="gpt-6.1-sol",
-        workspace=HostWorkspace(path=workspace) if workspace is not None else None,
-        reasoning_effort=fields.pop("reasoning_effort", "high"),
-        timeout_seconds=fields.pop("timeout_seconds", 60),
-        **fields,
+    workspace_ = HostWorkspace(path=workspace) if workspace is not None else None
+    model = "gpt-6.1-sol"
+    return AgentRequest(initial_message="Do the work.", model=model, workspace=workspace_, timeout_seconds=60, **fields)
+
+
+async def collect(run: adapter.CodexRun) -> list[AgentEvent]:
+    return [each async for each in run.events()]
+
+
+async def test_a_run_in_a_workspace_gets_its_thread_options_and_its_notifications_become_events_ending_in_one_terminal(
+    world: Callable[..., FakeWorld], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    failing = command() | {"id": "exec-2", "commandActions": [{"command": "false", "type": "unknown"}]}
+    fake = world(
+        lambda turn: turn.emit(
+            item("completed", {"id": "rs_0", "type": "reasoning", "summary": [], "content": []}),
+            item("completed", {"id": "rs_1", "type": "reasoning", "summary": ["Plan.", "Run it."], "content": []}),
+            item("started", command()),
+            usage(10, 12),
+            usage(10, 12),
+            item("completed", command(0, "x" * 2000)),
+            item("started", failing),
+            item("completed", failing | {"status": "failed", "exitCode": 1, "aggregatedOutput": "no such file\n"}),
+            message("done"),
+            turn_completed(),
+        )
+    )
+    monkeypatch.setenv("PATH", "/usr/bin")
+    work, skills = tmp_path / "work", tmp_path / "skills"
+    for skill, text in ((skills / "reaching", "new"), (work / ".agents/skills/reaching", "old"), (work / ".agents/skills/other", "other")):
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(text, encoding="utf-8")
+    image = tmp_path / "shot.png"
+    image.write_bytes(b"\x89PNG")
+    asked = request(
+        work,
+        reasoning_effort="max",
+        path_directories=[tmp_path / "shim"],
+        environment={"TOOL_RUN_ID": "run-1"},
+        mcp_servers={"notes": McpServer(command="notes", args=["--stdio"], env={"T": "x"}, cwd=tmp_path), "plain": McpServer(command="p")},
+        skill_directories=[skills, tmp_path / "missing"],
+        images=[image],
     )
 
+    run = await CodexIntelligence().start(asked)
+    events = await collect(run)
 
-def test_a_workspace_run_has_full_access_without_approvals_and_keeps_the_trust_entry_out_of_the_users_config(
-    world: Callable[..., FakeWorld], tmp_path: Path
+    [config] = fake.configs
+    assert config is not None
+    assert config.config_overrides == adapter.TELEMETRY_OFF
+    assert config.env == {"PATH": f"{tmp_path / 'shim'}{os.pathsep}/usr/bin", "TOOL_RUN_ID": "run-1"}
+    cwd = str(work.resolve())
+    servers = {
+        "notes": {"command": "notes", "args": ["--stdio"], "env": {"T": "x"}, "cwd": str(tmp_path.resolve())},
+        "plain": {"command": "p", "args": []},
+    }
+    assert fake.thread_options == [
+        {
+            "cwd": cwd,
+            "model": "gpt-6.1-sol",
+            "sandbox": Sandbox.full_access,
+            "approval_mode": ApprovalMode.deny_all,
+            "config": {"model_reasoning_summary": "detailed", "projects": {cwd: {"trust_level": "trusted"}}, "mcp_servers": servers},
+        }
+    ]
+    [(content, options)] = fake.turns
+    assert content == [TextInput("Do the work."), LocalImageInput(str(image))]
+    assert (options["effort"], options["summary"].root.value) == (ReasoningEffort.max, "detailed")
+    assert "output_schema" not in options
+    kept = {path.parent.name: path.read_text(encoding="utf-8") for path in work.glob(".agents/skills/*/SKILL.md")}
+    assert kept == {"reaching": "new", "other": "other"}
+
+    kinds = "reasoning tool_call usage tool_result tool_call tool_result message terminal"
+    assert [each.kind for each in events] == kinds.split()
+    reasoning, call, used, outcome, _, failure, said, terminal = events
+    assert (reasoning.text, outcome.text, call.data["tool_call_id"]) == ("Plan.\n\nRun it.", "x" * 2000, "exec-1")
+    assert call.text == 'commandExecution {"command": "echo hi", "cwd": "/work"}'
+    assert (call.time.timestamp(), failure.data["success"], failure.data["error"]) == (1.0, False, "no such file")
+    assert (used.data["input_tokens"], used.data["fresh_input_tokens"], used.data["reasoning_tokens"]) == (10, 7, 1)
+    assert (said.text, terminal.text, terminal.data["session_id"], fake.closed) == ("done", "done", THREAD, 1)
+    assert await collect(run) == events
+
+
+async def test_without_a_workspace_a_run_and_a_resume_each_work_in_a_temporary_folder_removed_after_the_result(
+    world: Callable[..., FakeWorld], temporary: Path
 ) -> None:
-    fake = world(completed("done"))
+    fake = world(answers("done"), answers("again"))
+    rollout = temporary.parent / "rollout.jsonl"
+    rollout.write_text('{"type": "session_meta"}\n', encoding="utf-8")
+    fake.rollout = str(rollout)
+    session = temporary.parent / "session"
 
-    result = CodexIntelligence().run(request(tmp_path, reasoning_effort="max"))
+    first = await (await CodexIntelligence().start(request(reasoning_effort=None))).result()
+    resume = request(resume="earlier", session_directory=session, mcp_servers={"notes": McpServer(command="notes")})
+    again = await (await CodexIntelligence().start(resume)).result()
 
-    assert result.error is None
-    assert result.text == "done"
-    assert result.session_id == SESSION
-    options = fake.started[0]
-    cwd = str(tmp_path.resolve())
-    assert options["cwd"] == cwd
-    assert options["model"] == "gpt-6.1-sol"
-    assert options["sandbox"] == Sandbox.full_access
-    assert options["approval_mode"] == ApprovalMode.deny_all
-    assert options["config"] == {"projects": {cwd: {"trust_level": "trusted"}}}
-    assert fake.turns[0]["effort"] == "max"
-    assert fake.turns[0]["output_schema"] is None
-
-
-def test_a_plain_completion_runs_in_a_scratch_directory_never_the_callers(world: Callable[..., FakeWorld]) -> None:
-    fake = world(completed("Hello."))
-    caller = str(Path.cwd().resolve())
-
-    result = CodexIntelligence().run(request())
-
-    assert result.text == "Hello."
-    cwd = fake.started[0]["cwd"]
-    assert cwd != caller
-    assert fake.directories_existed == [True]
-    assert not Path(cwd).exists()
-    assert fake.started[0]["config"] == {"projects": {cwd: {"trust_level": "trusted"}}}
-
-
-def test_a_resumed_run_continues_the_named_thread_with_the_same_options(
-    world: Callable[..., FakeWorld], tmp_path: Path
-) -> None:
-    fake = world(completed("again"))
-
-    result = CodexIntelligence().run(request(tmp_path, resume="earlier-thread"))
-
-    assert fake.started == []
-    thread_id, options = fake.resumed[0]
-    assert thread_id == "earlier-thread"
-    assert options["sandbox"] == Sandbox.full_access
-    assert options["approval_mode"] == ApprovalMode.deny_all
-    assert options["config"] == {"projects": {str(tmp_path.resolve()): {"trust_level": "trusted"}}}
-    assert result.session_id == "earlier-thread"
-
-
-def test_a_turn_past_the_deadline_is_interrupted_and_drained(world: Callable[..., FakeWorld]) -> None:
-    fake = world(None)
-
-    result = CodexIntelligence().run(request(timeout_seconds=1))
-
-    assert result.error == "The agent did not finish within 1 seconds."
-    assert result.session_id == SESSION
-    assert fake.handles[0].interrupted.is_set()
-    assert fake.handles[0].result is not None
-    assert fake.handles[0].result.status == TurnStatus.interrupted
+    assert (first.text, again.text, again.session_id, fake.resumed) == ("done", "again", "earlier", ["earlier"])
+    created, resumed = fake.thread_options
+    assert Path(created["cwd"]).parent == Path(resumed["cwd"]).parent == temporary.resolve()
+    assert created["config"]["projects"] == {created["cwd"]: {"trust_level": "trusted"}}
+    assert resumed["config"]["mcp_servers"] == {"notes": {"command": "notes", "args": []}}
+    assert "effort" not in fake.turns[0][1]
+    assert (session / "earlier.jsonl").read_text(encoding="utf-8") == '{"type": "session_meta"}\n'
+    assert fake.directories_existed == [True, True]
+    assert list(temporary.iterdir()) == []
 
 
 @pytest.mark.parametrize(
-    ("result", "error"),
-    [
-        (completed("partial", TurnStatus.failed, "The model is not available."), "The model is not available."),
-        (completed("partial", TurnStatus.interrupted), "The turn ended interrupted."),
-    ],
-    ids=["failed-turn", "interrupted-turn"],
+    ("image", "code"),
+    [("notes.txt", "image-not-supported"), ("missing.png", "image-not-found"), (None, "codex-unavailable")],
+    ids=["not-an-image", "missing-image", "codex-does-not-start"],
 )
-def test_a_turn_that_did_not_complete_carries_its_error_and_the_thread(
-    world: Callable[..., FakeWorld], result: TurnResult, error: str
-) -> None:
-    world(result)
-
-    outcome = CodexIntelligence().run(request())
-
-    assert outcome.error == error
-    assert outcome.text == "partial"
-    assert outcome.session_id == SESSION
-
-
-def test_a_runtime_failure_is_the_result_not_a_crash(
-    world: Callable[..., FakeWorld], monkeypatch: pytest.MonkeyPatch
+async def test_a_run_that_cannot_start_is_refused_by_name_and_leaves_no_folder(
+    world: Callable[..., FakeWorld], temporary: Path, image: str | None, code: str
 ) -> None:
     fake = world()
+    (temporary.parent / "notes.txt").write_text("not an image", encoding="utf-8")
+    fake.start_failure = FileNotFoundError("codex")
 
-    async def fails(thread: Any, *arguments: Any) -> None:
-        raise RuntimeError("turn failed with status failed")
+    with pytest.raises({{ error_class }}) as failure:
+        await CodexIntelligence().start(request(images=[temporary.parent / image] if image else []))
 
-    monkeypatch.setattr(adapter, "run_turn", fails)
-
-    result = CodexIntelligence().run(request())
-
-    assert result.error == "RuntimeError: turn failed with status failed"
-    assert result.session_id == SESSION
-    assert fake.started
-
-
-def test_structured_output_is_asked_for_strictly_and_answered_against_the_original_schema(
-    world: Callable[..., FakeWorld],
-) -> None:
-    fake = world(completed(json.dumps({"name": None, "steps": [{"command": "true", "reason": None}]})))
-
-    result = CodexIntelligence().run(request(output_schema=OPTIONAL))
-
-    assert result.error is None
-    assert result.output == {"steps": [{"command": "true"}]}
-    assert fake.turns[0]["output_schema"] == to_strict(OPTIONAL)
-    assert len(fake.prompts) == 1
-
-
-def test_an_unacceptable_answer_is_asked_for_again_until_the_cap(world: Callable[..., FakeWorld]) -> None:
-    fake = world(completed("not json"), *[completed(json.dumps({"answer": 42}))] * MAX_INVALID_SUBMISSIONS)
-
-    result = CodexIntelligence().run(request(output_schema=SCHEMA))
-
-    _, unparseable = parse_answer("not json", SCHEMA)
-    _, mismatched = parse_answer(json.dumps({"answer": 42}), SCHEMA)
-    assert unparseable is not None
-    assert "not JSON" in unparseable
-    assert mismatched is not None
-    assert result.output is None
-    assert result.error == f"No valid submission after {MAX_INVALID_SUBMISSIONS} retries: {mismatched}"
-    assert result.session_id == SESSION
-    assert fake.prompts[1:] == [reanswer_prompt(unparseable)] + [reanswer_prompt(mismatched)] * (
-        MAX_INVALID_SUBMISSIONS - 1
-    )
-
-
-def test_an_answer_accepted_after_a_retry_is_the_output(world: Callable[..., FakeWorld]) -> None:
-    world(completed(json.dumps(["answer"])), completed(json.dumps({"answer": "42"})))
-
-    result = CodexIntelligence().run(request(output_schema=SCHEMA))
-
-    assert result.error is None
-    assert result.output == {"answer": "42"}
-
-
-def test_an_optional_property_becomes_required_and_nullable_everywhere_and_nothing_extra_is_allowed() -> None:
-    strict = to_strict(OPTIONAL)
-
-    assert strict["required"] == ["name", "steps"]
-    assert strict["additionalProperties"] is False
-    assert strict["properties"]["name"] == {"anyOf": [{"type": "string"}, {"type": "null"}]}
-    assert strict["properties"]["steps"] == OPTIONAL["properties"]["steps"]
-    step = strict["$defs"]["Step"]
-    assert step["required"] == ["command", "reason"]
-    assert step["additionalProperties"] is False
-    assert step["properties"]["reason"] == {"anyOf": [{"type": "string"}, {"type": "null"}]}
-    assert "additionalProperties" not in OPTIONAL
-
-
-def test_an_already_strict_schema_is_unchanged_and_instance_data_is_never_walked() -> None:
-    schema: dict[str, Any] = {
-        "type": "object",
-        "properties": {
-            "method": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": {"properties": {}}},
-            "notes": {"type": "array", "items": {"type": "string"}},
-        },
-        "required": ["method", "notes"],
-        "additionalProperties": False,
-    }
-
-    assert to_strict(schema) == schema
-
-
-def test_an_answer_with_nulls_for_optional_properties_validates_against_the_original_schema() -> None:
-    answer = {"name": None, "steps": [{"command": "true", "reason": None}, {"command": "ls", "reason": "look"}]}
-    jsonschema.validate(answer, to_strict(OPTIONAL))
-
-    restored = without_added_nulls(answer, OPTIONAL, OPTIONAL)
-
-    assert restored == {"steps": [{"command": "true"}, {"command": "ls", "reason": "look"}]}
-    jsonschema.validate(restored, OPTIONAL)
-    assert without_added_nulls({"steps": None}, OPTIONAL, OPTIONAL) == {"steps": None}
+    assert (failure.value.code, bool(failure.value.remedy)) == (code, True)
+    assert len(fake.configs) == (0 if image else 1)
+    assert list(temporary.iterdir()) == []
 
 
 @pytest.mark.parametrize(
-    "account",
+    ("failure", "script", "error"),
     [
-        GetAccountResponse.model_validate(
-            {
-                "account": {"type": "chatgpt", "email": "user@example.com", "planType": "plus"},
-                "requiresOpenaiAuth": True,
-            }
-        ),
-        GetAccountResponse.model_validate({"account": None, "requiresOpenaiAuth": False}),
+        (RuntimeError("no rollout found"), None, "RuntimeError: no rollout found"),
+        (None, lambda turn: turn.emit(turn_completed("failed", "Unsupported value: 'none'")), "Unsupported value: 'none'"),
     ],
-    ids=["signed-in", "custom-provider"],
+    ids=["thread", "turn"],
 )
-def test_preflight_passes_when_signed_in_or_when_the_provider_needs_no_openai_sign_in(
-    world: Callable[..., FakeWorld], account: GetAccountResponse
+async def test_a_failure_during_the_run_is_the_result_s_error_and_the_runtime_still_closes(
+    world: Callable[..., FakeWorld], temporary: Path, failure: Exception | None, script: Script | None, error: str
 ) -> None:
-    world(account=account)
+    fake = world(*([script] if script else []))
+    fake.thread_failure = failure
 
-    CodexIntelligence().preflight()
+    run = await CodexIntelligence().start(request())
+    result = await run.result()
+
+    assert (result.error, result.cancelled, fake.closed) == (error, False, 1)
+    assert (await collect(run))[-1].kind == "terminal"
+    assert list(temporary.iterdir()) == []
 
 
-def test_preflight_names_both_ways_to_sign_in_when_codex_is_not_signed_in(world: Callable[..., FakeWorld]) -> None:
-    world(account=GetAccountResponse.model_validate({"account": None, "requiresOpenaiAuth": True}))
+@pytest.mark.parametrize("ends_on_steer", [False, True], ids=["lands-in-the-turn", "meets-the-end-of-the-turn"])
+async def test_a_steer_lands_in_the_turn_in_flight_or_goes_on_in_a_turn_of_its_own(
+    world: Callable[..., FakeWorld], ends_on_steer: bool
+) -> None:
+    def script(turn: FakeTurn) -> None:
+        keeps_working(turn)
+        turn.after_steer = [message("first" if ends_on_steer else "done KIWI"), turn_completed()]
+        turn.ends_on_steer = ends_on_steer
 
+    fake = world(script, answers("second"))
+
+    run = await CodexIntelligence().start(request())
+    await run.steer("End with KIWI.")
+    result = await run.result()
+
+    assert fake.steers == ["End with KIWI."]
+    if ends_on_steer:
+        assert [content for content, _ in fake.turns] == [[TextInput("Do the work.")], "End with KIWI."]
+    assert result.text == ("second" if ends_on_steer else "done KIWI")
     with pytest.raises({{ error_class }}) as failure:
+        await run.steer("Too late.")
+    assert (failure.value.code, THREAD in failure.value.remedy) == ("agent-run-finished", True)
+
+
+@pytest.mark.parametrize("stop", ["cancel", "timeout"])
+async def test_a_cancel_or_a_timeout_interrupts_the_turn_keeps_the_session_and_removes_the_temporary_folder(
+    world: Callable[..., FakeWorld], temporary: Path, stop: str
+) -> None:
+    fake = world(keeps_working)
+
+    run = await CodexIntelligence().start(request().model_copy(update={"timeout_seconds": 0.05 if stop == "timeout" else 60}))
+    if stop == "cancel":
+        assert len(list(temporary.iterdir())) == 1
+        await run.cancel()
+    result = await run.result()
+
+    assert (result.cancelled, result.session_id, fake.interrupts, fake.closed) == (stop == "cancel", THREAD, 1, 1)
+    if stop == "cancel":
+        assert result.error is None
+    else:
+        assert result.error is not None
+        assert "0.05 seconds" in result.error
+        assert THREAD in result.error
+    assert (await collect(run))[-1].kind == "terminal"
+    assert list(temporary.iterdir()) == []
+
+
+async def test_an_output_schema_is_enforced_strictly_its_added_nulls_dropped_and_an_invalid_answer_sent_back(
+    world: Callable[..., FakeWorld],
+) -> None:
+    fake = world(answers('{"score": 120, "note": null}'), answers('{"score": 90, "note": null}'))
+
+    result = await (await CodexIntelligence().start(request(output_schema=SCHEMA))).result()
+
+    assert (result.output, result.error) == ({"score": 90}, None)
+    assert [options["output_schema"] for _, options in fake.turns] == [to_strict(SCHEMA)] * 2
+    assert "does not match the schema" in fake.turns[1][0]
+
+
+async def test_no_valid_answer_after_the_retries_is_the_result_s_error(world: Callable[..., FakeWorld]) -> None:
+    fake = world(answers("not json"), answers("not json"), answers("[1]"))
+
+    result = await (await CodexIntelligence().start(request(output_schema=SCHEMA))).result()
+
+    assert (result.output, len(fake.turns)) == (None, 3)
+    assert result.error == "No valid submission after 2 retries: the final message is not a JSON object"
+
+
+NESTED: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "kept": {"type": "string"},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/entry"}},
+        "either": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    },
+    "required": ["kept"],
+    "$defs": {"entry": {"type": "object", "properties": {"name": {"type": "string"}, "size": {"type": "integer"}}, "required": ["name"]}},
+}
+
+
+def test_a_strict_schema_requires_every_property_nulls_the_optional_ones_and_the_answer_loses_those_nulls() -> None:
+    strict = to_strict(NESTED)
+    answer = {"kept": None, "items": [{"name": "a", "size": None}], "either": None, "extra": None}
+
+    assert (strict["required"], strict["additionalProperties"]) == (["kept", "items", "either"], False)
+    assert strict["properties"]["kept"] == {"type": "string"}
+    assert strict["properties"]["items"]["anyOf"][1] == {"type": "null"}
+    assert strict["properties"]["either"] == NESTED["properties"]["either"]
+    assert strict["$defs"]["entry"]["required"] == ["name", "size"]
+    assert strict["$defs"]["entry"]["properties"]["size"] == {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+    assert without_added_nulls(answer, NESTED, NESTED) == {"kept": None, "items": [{"name": "a"}], "extra": None}
+
+
+@pytest.mark.parametrize(
+    ("account", "code"),
+    [
+        (GetAccountResponse(requires_openai_auth=False), None),
+        (RuntimeError("bad config"), "codex-unavailable"),
+        (GetAccountResponse(requires_openai_auth=True), "codex-not-signed-in"),
+    ],
+)
+async def test_preflight_names_a_runtime_that_does_not_start_and_a_missing_sign_in(
+    world: Callable[..., FakeWorld], account: GetAccountResponse | Exception, code: str | None
+) -> None:
+    fake = world()
+    fake.account = account
+
+    if code is None:
         CodexIntelligence().preflight()
-
-    message = str(failure.value)
-    assert "not signed in" in message
-    assert "codex login" in message
-    assert adapter.SIGN_IN_DOCUMENTATION in message
-
-
-def test_preflight_names_the_runtime_when_it_cannot_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Unstartable:
-        async def __aenter__(self) -> None:
-            raise FileNotFoundError("codex")
-
-        async def __aexit__(self, *exc: object) -> None:
-            pass
-
-    monkeypatch.setattr(adapter, "AsyncCodex", Unstartable)
-
-    with pytest.raises({{ error_class }}) as failure:
-        CodexIntelligence().preflight()
-
-    message = str(failure.value)
-    assert "did not start" in message
-    assert "FileNotFoundError" in message
-    assert "[codex]" in message
+    else:
+        with pytest.raises({{ error_class }}) as failure:
+            CodexIntelligence().preflight()
+        assert failure.value.code == code
+    assert fake.configs[0] is not None
+    assert "analytics.enabled=false" in fake.configs[0].config_overrides

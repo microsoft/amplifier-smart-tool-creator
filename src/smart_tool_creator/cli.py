@@ -1,7 +1,10 @@
 """Command line entry point for the Smart Tool Creator."""
 
+import asyncio
 from collections.abc import Callable
+import io
 from pathlib import Path
+import sys
 from typing import Annotated, Any
 
 import typer
@@ -32,7 +35,13 @@ AGENT_PROVIDER_HELP = (
     "amplifier-agent (Amplifier Agent, with the model provider's credentials), codex (OpenAI Codex, with the "
     "Codex sign-in), or claude (Claude Agent SDK). The first installed, in that order, when omitted."
 )
-REASONING_EFFORT_NOTE = "Applies to every agent provider."
+
+
+def _reasoning_effort_help(verb: str, default: ReasoningEffort) -> str:
+    return (
+        f"How hard the model thinks before it {verb}. Applies to every agent provider. When omitted, follows the "
+        f"model: {default}, or none for a model that takes none."
+    )
 
 
 def _model_help(defaults: dict[AgentProvider, str]) -> str:
@@ -88,9 +97,9 @@ class SmartToolTyper(typer.Typer):
     """A Typer whose commands are CapabilityCommand by default, so a capability added later inherits the help split."""
 
     def command(
-        self, *args: Any, cls: type[TyperCommand] | None = CapabilityCommand, **kwargs: Any
+        self, *args: Any, cls: type[TyperCommand] | None = None, **kwargs: Any
     ) -> Callable[[CommandFunctionType], CommandFunctionType]:
-        return super().command(*args, cls=cls, **kwargs)
+        return super().command(*args, cls=cls or CapabilityCommand, **kwargs)
 
 
 app = SmartToolTyper(
@@ -139,6 +148,12 @@ def manifest() -> None:
 
 
 @app.command()
+def list_intelligence_models() -> None:
+    """Print the models the model-backed capabilities run on, with their reasoning efforts, as JSON. Deterministic."""
+    typer.echo(lib.list_intelligence_models().model_dump_json(indent=2))
+
+
+@app.command()
 def init(
     name: Annotated[str, typer.Argument(help="The tool's slug: lowercase alphanumeric and hyphens.")],
     description: Annotated[str, typer.Option("--description", help="What the tool is for and when to reach for it.")],
@@ -175,6 +190,10 @@ def init(
             "instruction, and added as the origin remote; nothing is pushed.",
         ),
     ] = None,
+    mcp_app: Annotated[
+        bool,
+        typer.Option("--mcp-app", help="Also ship an MCP App: a view of the tool, built with pnpm into the package."),
+    ] = False,
 ) -> None:
     """Scaffold a new smart tool: a git repository holding a spec-conforming tool that passes the conformance kit. Deterministic."""
     if no_agent_providers and agent_provider:
@@ -187,6 +206,7 @@ def init(
         agent_providers=[] if no_agent_providers else _agent_providers(agent_provider),
         skill=skill,
         repository=repository,
+        mcp_app=mcp_app,
     )
     typer.echo(scaffold.output_message)
 
@@ -241,19 +261,19 @@ def check_spec_adherence(
         typer.Option("--model", help=f"The model the reviewers run on. {_model_help(DEFAULT_REVIEW_MODELS)}"),
     ] = None,
     reasoning_effort: Annotated[
-        ReasoningEffort,
-        typer.Option(
-            "--reasoning-effort", help=f"How hard the model thinks before it answers. {REASONING_EFFORT_NOTE}"
-        ),
-    ] = DEFAULT_REVIEW_REASONING_EFFORT,
+        ReasoningEffort | None,
+        typer.Option("--reasoning-effort", help=_reasoning_effort_help("answers", DEFAULT_REVIEW_REASONING_EFFORT)),
+    ] = None,
 ) -> None:
     """Review a smart tool against the parts of the spec the conformance kit cannot decide, and suggest fixes. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
-    report = lib.check_spec_adherence(
-        directory=directory,
-        checks=check,
-        agent_provider=agent_provider,
-        model=model,
-        reasoning_effort=reasoning_effort,
+    report = asyncio.run(
+        lib.check_spec_adherence(
+            directory=directory,
+            checks=check,
+            agent_provider=agent_provider,
+            model=model,
+            reasoning_effort=reasoning_effort,
+        )
     )
     typer.echo(report.output_message)
     if report.conformance.verdict == "FAIL" or report.deviating:
@@ -281,18 +301,20 @@ def add_smart_capability(
         typer.Option("--model", help=f"The model the agent runs on. {_model_help(DEFAULT_INTELLIGENCE_MODELS)}"),
     ] = None,
     reasoning_effort: Annotated[
-        ReasoningEffort,
-        typer.Option("--reasoning-effort", help=f"How hard the model thinks before it acts. {REASONING_EFFORT_NOTE}"),
-    ] = DEFAULT_INTELLIGENCE_REASONING_EFFORT,
+        ReasoningEffort | None,
+        typer.Option("--reasoning-effort", help=_reasoning_effort_help("acts", DEFAULT_INTELLIGENCE_REASONING_EFFORT)),
+    ] = None,
 ) -> None:
     """Add one model-backed capability to an existing smart tool: library, CLI, tests, and docs, verified against the tool's own checks. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
-    added = lib.add_smart_capability(
-        request,
-        directory=directory,
-        context=context,
-        agent_provider=agent_provider,
-        model=model,
-        reasoning_effort=reasoning_effort,
+    added = asyncio.run(
+        lib.add_smart_capability(
+            request,
+            directory=directory,
+            context=context,
+            agent_provider=agent_provider,
+            model=model,
+            reasoning_effort=reasoning_effort,
+        )
     )
     typer.echo(added.output_message)
     if any(check.status == "failed" for check in added.checks):
@@ -300,6 +322,10 @@ def add_smart_capability(
 
 
 def main() -> int:
+    # A Windows console or pipe defaults to a legacy code page, which cannot encode much of what a tool prints.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     try:
         app()
     except SmartToolCreatorError as error:

@@ -1,7 +1,7 @@
 ---
 smart_tool_format: 1
 name: smart-tool-creator
-version: 0.3.6
+version: 0.4.0
 description: >
   Creates, validates, and evaluates smart tools that follow the Amplifier Smart Tool
   Spec. Use when you want to package domain expertise as a smart tool, check that an
@@ -30,6 +30,12 @@ requires:
       Without it that check is skipped.
     optional: true
     install: https://github.com/j178/prek
+  - name: pnpm
+    purpose: >
+      Builds the MCP App of a tool scaffolded by init --mcp-app, with Node 22 or newer.
+      Needed only for --mcp-app.
+    optional: true
+    install: https://pnpm.io/installation
   - name: gh
     purpose: >
       Generates the token that signs in to GitHub Copilot, for the copilot agent provider.
@@ -92,6 +98,9 @@ it: it carries the arguments, a worked invocation, and the result. Do not fill g
 memory. The library source beside this file, `lib.py`, carries the signatures. The
 repository's `docs/01-library.md` and `docs/02-cli.md` carry the rest.
 
+`smart-tool-creator init --help` also says when a tool should get an MCP App, a view for a
+person, and how to add one to a tool that exists.
+
 ## Install
 
 ```bash
@@ -143,6 +152,8 @@ provider, picked with `--agent-provider`, or the first installed of `copilot`,
   Google Cloud's Agent Platform, or Microsoft Foundry credentials, see
   [authentication](https://code.claude.com/docs/en/agent-sdk/quickstart).
 
+`smart-tool-creator list-intelligence-models` lists the models of the installed agent providers.
+
 Runs on Linux, macOS, and Windows.
 
 ## Straight and smart paths
@@ -155,13 +166,14 @@ A model-backed capability with nothing configured  fails immediately.
 
 Results go to stdout, diagnostics to stderr. A failure prints a message naming what went
 wrong and how to fix it, and exits non-zero: 1 for a failure the tool can name, 2 for a bad
-invocation. Never treat an empty result as success.
+invocation. From the library, the same failure raises `SmartToolCreatorError` carrying a stable
+`code`, the `message`, and the `remedy`. Never treat an empty result as success.
 
 ## Choosing a surface
 
 Import the library from Python. Shell out to the CLI from anything that cannot import Python
 in-process: a shell script, a CI job, or an agent that can run commands but not load a Python
-object. Both reach the same capabilities.
+object. Both reach the same capabilities. The model-backed library functions are `async def`.
 
 To chain capabilities, here or with other smart tools, write a script against the libraries
 and pass return values between calls. The CLI's text output is for reading, not for parsing.

@@ -10,6 +10,12 @@ What the tool must do well, as outcomes a reader can check. Each goal names a ca
 
 What the tool deliberately leaves to other tools, hosts, or the caller, so scope stays defensible.
 
+{% if mcp_app -%}
+## The App
+
+What a person uses the app for, and who drives it: view only, where the agent starts and steers the work and the app shows it; view and tidy up, where the app also has a few actions on things that exist; or workspace, where the person starts and steers work in the app as the agent does through the tool.
+
+{% endif -%}
 ## Principles
 
 - The library is the tool. The CLI and any other surface are thin wrappers over it.
