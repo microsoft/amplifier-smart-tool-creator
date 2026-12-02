@@ -23,8 +23,9 @@ JSON with `models`, each with `agent_provider`, `id` (pass it as the model), `la
 `reasoning_efforts` (pass one as the reasoning effort), and `vision` (whether it can be shown
 images), and `default`, the `agent_provider`, `model`, and `reasoning_effort` a model-backed
 capability runs with when given none. With no agent provider installed, `models` is empty and
-`default` names the first agent provider in order. `check-spec-adherence` has a default model of
-its own, which its skill names.
+`default` names the first agent provider in order. The reviews, `check-spec-adherence`,
+`check-best-practices`, and `review-smart-tool`, have a default model of their own, which their
+skills name.
 
 {% assign example = intelligence_models.first -%}
 Abridged to one model:

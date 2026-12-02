@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.0 (2026-12-02)
+
+- Breaking: `check-spec-adherence` no longer runs the conformance kit, and its report has no `conformance` field. `check-conformance` runs the kit, and `review-smart-tool` runs both.
+- Breaking: the spec adherence checklist is new and updated.
+- New `check-best-practices` capability reviews a smart tool against best practices beyond the spec and suggests what its author may change.
+- New `review-smart-tool` capability runs the conformance kit as a gate, then the spec adherence and best practices reviews together.
+- `--max-parallel-reviews` limits how many reviewer runs go at once, 4 by default.
+
 ## 0.4.0 (2026-12-02)
 
 - Breaking: the model-backed library functions are async, and the `Intelligence` interface starts a run that the caller follows through its events, steers, cancels, and awaits for its result.

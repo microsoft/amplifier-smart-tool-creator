@@ -101,6 +101,8 @@ def test_every_capability_skill_is_its_markdown_in_the_tool_s_shape_with_its_def
     for name, defaults in (
         ("add-smart-capability", DEFAULT_INTELLIGENCE_MODELS),
         ("check-spec-adherence", DEFAULT_REVIEW_MODELS),
+        ("check-best-practices", DEFAULT_REVIEW_MODELS),
+        ("review-smart-tool", DEFAULT_REVIEW_MODELS),
     ):
         rendered = skill(name)
         assert ("{{" in rendered, "{%" in rendered) == (False, False)

@@ -1,8 +1,10 @@
 `check-conformance` runs the spec's
 [conformance kit](https://github.com/microsoft/amplifier-smart-tools/tree/main/conformance)
 against a smart tool and returns its verdict as the kit gave it: one entry per rule with the
-kit's own id, status, spec sentence, and detail. Nothing is written to the tool. The kit is
-fetched from the spec repository on each run, so the network is needed.
+kit's own id, status, spec sentence, and detail. For a uv project the kit runs through
+`uv run` in the tool's root, which may create the tool's `.venv` and sync its `uv.lock`;
+nothing else is written to the tool. The kit is fetched from the spec repository on each run,
+so the network is needed.
 
 ```bash
 smart-tool-creator check-conformance --directory ~/src/incident-postmortem

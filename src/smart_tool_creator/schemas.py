@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal, NamedTuple, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh", "max"]
 AgentProvider = Literal["copilot", "amplifier-agent", "codex", "claude"]
@@ -212,51 +212,168 @@ class ConformanceReport(BaseModel):
 
 # endregion
 
+# region: Review
+
+DEFAULT_MAX_PARALLEL_REVIEWS = 4
+
+
+class ReviewCheck(BaseModel):
+    """One check of a review checklist: where it falls in the report, who answers it, and how to judge it.
+
+    A tier's own checks extend it with the fields their frontmatter adds.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(description="The check file's stem")
+    title: str = Field(min_length=1, description="A short name for the check that a person new to the spec understands")
+    why: str = Field(min_length=1, description="Why the check matters to someone using the tool, in plain words")
+    order: int = Field(description="Where the check's finding falls in the report, unique within the checklist")
+    reviewer: str = Field(
+        description="The reviewer run that answers it: shared by the checks naming the same reviewer, the check's own id "
+        "when it names none"
+    )
+    guidance: str = Field(description="The Markdown the reviewer reads for this check, ending with where to look")
+
+
+# endregion
+
 # region: Check spec adherence
 
 FindingStatus = Literal["adheres", "deviates", "not-applicable", "unclear"]
 
 
-class SpecCheck(BaseModel):
-    """One check of the checklist: a sentence of the spec and the guidance a reviewer judges it by."""
+class SpecSentence(BaseModel):
+    """One sentence of the spec, quoted verbatim, and the chapter it comes from."""
 
-    id: str
-    spec_file: str = Field(description="The spec chapter the sentence comes from")
-    spec: str = Field(description="The spec sentence the check operationalizes, quoted verbatim")
-    guidance: str = Field(description="The Markdown the reviewer reads for this check")
+    model_config = ConfigDict(extra="forbid")
+
+    file: str = Field(description="The spec chapter the sentence comes from, such as invocation.md")
+    sentence: str = Field(description="The spec sentence, quoted verbatim")
 
 
-class ReviewGroup(BaseModel):
-    """Checks whose evidence lives in the same files, so one reviewer answers them all in one pass."""
+class SpecCheck(ReviewCheck):
+    """One check of the spec adherence checklist: the spec sentences it holds a tool to."""
 
-    name: str
-    read_first: list[str] = Field(description="Where the group's evidence sits in a scaffolded tool")
-    guidance: str = Field(default="", description="Context the group's reviewer reads before its checks")
-    checks: list[SpecCheck]
+    spec: list[SpecSentence] = Field(min_length=1, description="The spec sentences the check operationalizes")
 
 
 class Finding(BaseModel):
     """One reviewer's answer to one check."""
 
     id: str
+    title: str = Field(description="The check's short name, taken from the checklist")
     status: FindingStatus = Field(
         description="Whether the tool adheres, deviates, the check does not apply, or the evidence does not settle it"
     )
-    spec: str = Field(description="The spec sentence the check operationalizes, taken from the checklist")
-    evidence: list[str] = Field(description="path:line references with a sentence each")
+    summary: str = Field(
+        description="One plain sentence: the main problem when the tool deviates, otherwise what is right or why the "
+        "check does not apply or stays unsettled"
+    )
     suggestion: str = Field(description="What to change, empty when the tool adheres")
+    why: str = Field(description="Why the check matters to someone using the tool, taken from the checklist")
+    spec: list[SpecSentence] = Field(
+        description="The spec sentences the check operationalizes, taken from the checklist"
+    )
+    evidence: list[str] = Field(description="A sentence each with its path:line reference or URL")
 
 
 class SpecAdherenceReport(BaseModel):
-    """What check_spec_adherence produced: the kit's verdict, then a finding per check."""
+    """What check_spec_adherence produced: a finding per check."""
 
     root: Path = Field(description="The reviewed tool's distribution root")
-    conformance: ConformanceReport = Field(description="The conformance kit's verdict, which runs first")
-    findings: list[Finding] = Field(description="One per check, in the checklist's order; empty when the kit failed")
+    findings: list[Finding] = Field(description="One per check, in the checklist's order")
     counts: dict[str, int] = Field(description="How many findings carry each status")
     deviating: list[str] = Field(description="The ids of the checks the tool deviates from")
     output_message: str = Field(
-        description="Every finding, then each deviation with its spec sentence and suggestion, for the calling agent"
+        description="The required fixes, then the checks already met, for the calling agent to present in plain words"
+    )
+
+
+# endregion
+
+# region: Check best practices
+
+PracticeStatus = Literal["good", "suggestion", "not-applicable", "unclear"]
+
+
+class PracticeCheck(ReviewCheck):
+    """One check of the best practices checklist: a practice a tool's author may weigh, and why it helps."""
+
+    practice: str = Field(min_length=1, description="The practice, in one sentence")
+    skip_when: str = Field(min_length=1, description="When an author can reasonably leave the suggestion aside")
+
+
+class PracticeFinding(BaseModel):
+    """One reviewer's answer to one best practice."""
+
+    id: str
+    title: str = Field(description="The check's short name, taken from the checklist")
+    status: PracticeStatus = Field(
+        description="Whether the tool follows the practice, could do better, the practice does not apply, or the "
+        "evidence does not settle it"
+    )
+    summary: str = Field(
+        description="One plain sentence: what could be better when there is a suggestion, otherwise what is right or "
+        "why the practice does not apply or stays unsettled"
+    )
+    suggestion: str = Field(description="What the author could change, empty when the tool follows the practice")
+    practice: str = Field(description="The practice the check holds the tool to, taken from the checklist")
+    why: str = Field(description="What following the practice gives the tool's users or its author, from the checklist")
+    skip_when: str = Field(description="When the author can reasonably leave the suggestion aside, from the checklist")
+    evidence: list[str] = Field(
+        description="A sentence each with its path:line reference or URL, dated where it matters"
+    )
+
+
+class BestPracticesReport(BaseModel):
+    """What check_best_practices produced: a finding per practice, each a suggestion at most and never a failure."""
+
+    root: Path = Field(description="The reviewed tool's distribution root")
+    findings: list[PracticeFinding] = Field(description="One per check, in the checklist's order")
+    counts: dict[str, int] = Field(description="How many findings carry each status")
+    suggestions: list[str] = Field(description="The ids of the checks with a suggestion")
+    output_message: str = Field(
+        description="The optional suggestions, then the practices already followed, for the calling agent to present "
+        "in plain words"
+    )
+
+
+# endregion
+
+# region: Review smart tool
+
+Tier = Literal["conformance", "spec-adherence", "best-practices"]
+TIERS: tuple[Tier, ...] = ("conformance", "spec-adherence", "best-practices")
+
+
+class IncompleteTier(BaseModel):
+    """A tier of the review that did not run to its end, and the failure that stopped it."""
+
+    tier: Tier
+    code: str = Field(description="The failure's stable code")
+    message: str = Field(description="What went wrong")
+    remedy: str = Field(description="How to fix it")
+
+
+class SmartToolReview(BaseModel):
+    """What review_smart_tool produced: the report of each tier that ran, and each that did not finish."""
+
+    root: Path = Field(description="The reviewed tool's distribution root")
+    conformance: ConformanceReport | None = Field(description="The kit's verdict, None when the kit was not selected")
+    spec_adherence: SpecAdherenceReport | None = Field(
+        description="None when no spec adherence check was selected, the kit failed first, or the tier did not finish"
+    )
+    best_practices: BestPracticesReport | None = Field(
+        description="None when no best practice was selected, the kit failed first, or the tier did not finish"
+    )
+    incomplete: list[IncompleteTier] = Field(description="The tiers that failed to run to their end, and why")
+    failed: bool = Field(
+        description="Whether the kit failed, a spec check deviates, or a tier did not finish; suggestions never set it"
+    )
+    output_message: str = Field(
+        description="The required fixes, then the optional suggestions, then tiers that did not finish and the next "
+        "step, for the calling agent to present in plain words"
     )
 
 

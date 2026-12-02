@@ -21,13 +21,16 @@ from smart_tool_creator.schemas import (
     AGENT_PROVIDERS,
     DEFAULT_INTELLIGENCE_MODELS,
     DEFAULT_INTELLIGENCE_REASONING_EFFORT,
+    DEFAULT_MAX_PARALLEL_REVIEWS,
     DEFAULT_PROBE_TIMEOUT_SECONDS,
     DEFAULT_REVIEW_MODELS,
     DEFAULT_REVIEW_REASONING_EFFORT,
+    TIERS,
     AgentProvider,
     Language,
     ReasoningEffort,
     SmartToolCreatorError,
+    Tier,
 )
 
 AGENT_PROVIDER_HELP = (
@@ -264,6 +267,12 @@ def check_spec_adherence(
         ReasoningEffort | None,
         typer.Option("--reasoning-effort", help=_reasoning_effort_help("answers", DEFAULT_REVIEW_REASONING_EFFORT)),
     ] = None,
+    max_parallel_reviews: Annotated[
+        int,
+        typer.Option(
+            "--max-parallel-reviews", min=1, help="How many reviewer runs go at once; the rest wait their turn."
+        ),
+    ] = DEFAULT_MAX_PARALLEL_REVIEWS,
 ) -> None:
     """Review a smart tool against the parts of the spec the conformance kit cannot decide, and suggest fixes. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
     report = asyncio.run(
@@ -273,11 +282,127 @@ def check_spec_adherence(
             agent_provider=agent_provider,
             model=model,
             reasoning_effort=reasoning_effort,
+            max_parallel_reviews=max_parallel_reviews,
         )
     )
     typer.echo(report.output_message)
-    if report.conformance.verdict == "FAIL" or report.deviating:
+    if report.deviating:
         raise typer.Exit(1)
+
+
+@app.command()
+def check_best_practices(
+    directory: Annotated[
+        Path | None,
+        typer.Option("--directory", help="The smart tool's distribution root; the current directory when omitted."),
+    ] = None,
+    check: Annotated[
+        list[str] | None,
+        typer.Option("--check", help="Repeatable; a check id to review, from the checklist; every check when omitted."),
+    ] = None,
+    agent_provider: Annotated[
+        AgentProvider | None,
+        typer.Option("--agent-provider", help=AGENT_PROVIDER_HELP),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help=f"The model the reviewers run on. {_model_help(DEFAULT_REVIEW_MODELS)}"),
+    ] = None,
+    reasoning_effort: Annotated[
+        ReasoningEffort | None,
+        typer.Option("--reasoning-effort", help=_reasoning_effort_help("answers", DEFAULT_REVIEW_REASONING_EFFORT)),
+    ] = None,
+    max_parallel_reviews: Annotated[
+        int,
+        typer.Option(
+            "--max-parallel-reviews", min=1, help="How many reviewer runs go at once; the rest wait their turn."
+        ),
+    ] = DEFAULT_MAX_PARALLEL_REVIEWS,
+) -> None:
+    """Review a smart tool against practices beyond the spec, and suggest what its author may change; never a failure. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
+    report = asyncio.run(
+        lib.check_best_practices(
+            directory=directory,
+            checks=check,
+            agent_provider=agent_provider,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            max_parallel_reviews=max_parallel_reviews,
+        )
+    )
+    typer.echo(report.output_message)
+
+
+@app.command()
+def review_smart_tool(
+    directory: Annotated[
+        Path | None,
+        typer.Option("--directory", help="The smart tool's distribution root; the current directory when omitted."),
+    ] = None,
+    # Typer cannot parse a list of Literal values, so the names are checked against TIERS here.
+    tier: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--tier",
+            help="Repeatable; a tier to run: conformance, spec-adherence, or best-practices. Every tier when omitted.",
+        ),
+    ] = None,
+    check: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--check",
+            help="Repeatable; a check id from either checklist. Exactly those checks run, and the kit only with "
+            "--tier conformance.",
+        ),
+    ] = None,
+    agent_provider: Annotated[
+        AgentProvider | None,
+        typer.Option("--agent-provider", help=AGENT_PROVIDER_HELP),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help=f"The model the reviewers run on. {_model_help(DEFAULT_REVIEW_MODELS)}"),
+    ] = None,
+    reasoning_effort: Annotated[
+        ReasoningEffort | None,
+        typer.Option("--reasoning-effort", help=_reasoning_effort_help("answers", DEFAULT_REVIEW_REASONING_EFFORT)),
+    ] = None,
+    max_parallel_reviews: Annotated[
+        int,
+        typer.Option(
+            "--max-parallel-reviews",
+            min=1,
+            help="How many reviewer runs of both tiers go at once; the rest wait their turn.",
+        ),
+    ] = DEFAULT_MAX_PARALLEL_REVIEWS,
+) -> None:
+    """Review a smart tool: the conformance kit as a gate, then the spec adherence and best practices reviews. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
+    review = asyncio.run(
+        lib.review_smart_tool(
+            directory=directory,
+            tiers=_tiers(tier),
+            checks=check,
+            agent_provider=agent_provider,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            max_parallel_reviews=max_parallel_reviews,
+        )
+    )
+    typer.echo(review.output_message)
+    if review.failed:
+        raise typer.Exit(1)
+
+
+def _tiers(names: list[str] | None) -> list[Tier] | None:
+    if names is None:
+        return None
+    chosen: list[Tier] = []
+    for name in names:
+        match = next((tier for tier in TIERS if tier == name), None)
+        if match is None:
+            raise typer.BadParameter(f"'{name}' is not one of {', '.join(TIERS)}.", param_hint="'--tier'")
+        chosen.append(match)
+    return chosen
 
 
 @app.command()

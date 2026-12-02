@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from smart_tool_creator.capabilities.check_spec_adherence import capability as adherence
 from smart_tool_creator.cli import app
 from smart_tool_creator.core.skill import repository_url
 from smart_tool_creator.intelligence import interface
@@ -42,7 +41,6 @@ from smart_tool_creator.schemas import (
     DEFAULT_INTELLIGENCE_MODELS,
     DEFAULT_REVIEW_MODELS,
     AgentProvider,
-    ConformanceReport,
     SmartToolCreatorError,
     SpecAdherenceReport,
 )
@@ -220,21 +218,17 @@ def test_the_library_and_the_cli_ask_for_the_agent_provider_s_review_model_or_th
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "smart-tool.json").write_text('{"smart_tool_format": 1}', encoding="utf-8")
-    passing = ConformanceReport(root=tmp_path, verdict="PASS", counts={}, failed_rules=[], rules=[], output_message="")
-    monkeypatch.setattr(adherence, "check_conformance", lambda directory: passing)
     fake = FakeIntelligence(finds_nothing)
     received: dict[str, object] = {}
 
     async def library(**keywords: object) -> SpecAdherenceReport:
         received.update(keywords)
-        report = SpecAdherenceReport(
-            root=tmp_path, conformance=passing, findings=[], counts={}, deviating=[], output_message="done"
-        )
+        report = SpecAdherenceReport(root=tmp_path, findings=[], counts={}, deviating=[], output_message="done")
         return report
 
     asyncio.run(
         check_spec_adherence(
-            directory=tmp_path, checks=["cli-is-thin"], agent_provider="amplifier-agent", intelligence=fake
+            directory=tmp_path, checks=["library-first"], agent_provider="amplifier-agent", intelligence=fake
         )
     )
     monkeypatch.setattr("smart_tool_creator.lib.check_spec_adherence", library)

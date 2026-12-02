@@ -1,24 +1,21 @@
-You are reviewing the smart tool at {{ root }} against the Amplifier Smart Tool Spec. Read only: do not create, change, or delete anything in the tool, and run nothing that has an effect outside reading.
+You are reviewing the smart tool at {{ root }} against the Amplifier Smart Tool Spec. Leave the tool as you found it: do not create, change, or delete anything in the tool, and run only commands that change nothing outside your scratch directory, such as the tool's `--help`.
 
-The spec's conformance kit already passed on this tool, so the mechanical rules are settled. Do not re-report them. Your checks are the ones the kit cannot decide, and yours are the '{{ group }}' ones: another reviewer has the rest.
+Your scratch directory is {{ scratch }}. Clone repositories and download files there, never into the tool. It is removed once you answer. You may search and read the web, for instance for the spec or for a dependency's documentation.
 
-## Read first
+Your checks are the parts of the spec the conformance kit cannot decide; the kit's mechanical rules are not yours to report. Other reviewers have the other checks.
 
-{% for path in read_first -%}
-- {{ path }}
-{% endfor -%}
-{% if group_guidance != "" %}
-{{ group_guidance }}
-{% endif %}
-A tool not scaffolded by smart-tool-creator may lay these out differently. Find the equivalents rather than assuming the paths. `reference/amplifier-smart-tools/spec/` may be there with the full spec; read it when you need the sentence in its context.
+The tool may be written in any language and laid out any way. A check's "Look at" names what to find, not where it must be, and worked examples are in one language and layout. Find the equivalents in this tool. `reference/amplifier-smart-tools/spec/` may be in the tool with the full spec; read a sentence in its context when you need to.
 
 ## The checks
 
-Answer every one of these, exactly one finding each. Each carries the spec sentence it operationalizes, quoted verbatim, and the guidance that calibrates it: hold the tool to the sentence, and to the guidance where it tells you what counts.
+Answer every one of these, exactly one finding each. Each carries the spec sentences it operationalizes, quoted verbatim, and the guidance that calibrates it: hold the tool to the sentences, and to the guidance where it tells you what counts.
 {% for check in checks %}
 ### {{ check.id }}
 
-spec ({{ check.spec_file }}): {{ check.spec }}
+Spec:
+{% for quote in check.spec %}
+- {{ quote.file }}: {{ quote.sentence }}
+{%- endfor %}
 
 {{ check.guidance }}
 {% endfor %}
@@ -28,9 +25,14 @@ Give your final answer once, as one finding per check above, each carrying:
 
 - `id`: the check's id, exactly as written above.
 - `status`: one of
-  - `adheres`: the tool does what the spec sentence asks.
+  - `adheres`: the tool does what the spec sentences ask.
   - `deviates`: it does not, and you can point at where.
   - `not-applicable`: the check concerns something this tool does not have. Say what in the evidence.
   - `unclear`: the evidence you found does not settle it. Never guess a verdict.
-- `evidence`: one entry per piece of evidence, each a `path:line` reference and one sentence saying what is there.
-- `suggestion`: what to change, in one or two sentences. Empty when the status is `adheres`.
+- `summary`: one plain sentence that someone new to the spec understands. For `deviates`, the main problem; for `adheres`, what is already right; for `not-applicable` or `unclear`, why.
+- `evidence`: one entry per piece of evidence, each one plain sentence saying what is there, then its `path:line` reference or URL. Where a check has named parts, start each entry with the part it is about. In a `deviates` finding, the evidence lists the problems; at most one entry says what is already right, and it starts with `OK:`.
+- `suggestion`: what to change, written as the next section says. Empty when the status is `adheres`.
+
+## Writing suggestions and evidence
+
+The suggestion is read by the tool's author, who may not know the code path. Write it in plain words, one to three sentences: what is wrong, where (one path), why it matters to a user or caller, and the fix. No chains of jargon and no list of every instance: name the most important one or two, and add "and N similar places" when there are more. The summary is the first line a person reads: the same plain words, no path, no internal name. It describes how things are now, never the fix: "A check can report success without a report", not "Treat a missing report as a failure". Evidence follows the same rule: a plain sentence first, then a colon and the path, and no internal name left unexplained. The reader can ask for more detail, so prefer short and clear over complete.

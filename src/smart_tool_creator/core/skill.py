@@ -12,6 +12,7 @@ from smart_tool_creator.schemas import (
     AGENT_PROVIDERS,
     DEFAULT_INTELLIGENCE_MODELS,
     DEFAULT_INTELLIGENCE_REASONING_EFFORT,
+    DEFAULT_MAX_PARALLEL_REVIEWS,
     DEFAULT_REVIEW_MODELS,
     DEFAULT_REVIEW_REASONING_EFFORT,
     INTELLIGENCE_MODELS,
@@ -42,6 +43,12 @@ CAPABILITIES = (
         resources=("capabilities/init/templates/uv-python/mcp-app", "capabilities/init/templates/uv-python/base"),
     ),
     Capability(
+        "review-smart-tool",
+        "Review a smart tool: the conformance kit, then the spec adherence and best practices reviews together.",
+        model_backed=True,
+        skill="capabilities/review_smart_tool/skills/skill_review_smart_tool.md",
+    ),
+    Capability(
         "check-conformance",
         "Run the spec's conformance kit against a smart tool and return its verdict, rule by rule.",
         model_backed=False,
@@ -52,6 +59,12 @@ CAPABILITIES = (
         "Review a smart tool against the parts of the spec the conformance kit cannot decide, with suggestions.",
         model_backed=True,
         skill="capabilities/check_spec_adherence/skills/skill_check_spec_adherence.md",
+    ),
+    Capability(
+        "check-best-practices",
+        "Review a smart tool against practices beyond the spec, with suggestions for its author; never a failure.",
+        model_backed=True,
+        skill="capabilities/check_best_practices/skills/skill_check_best_practices.md",
     ),
     Capability(
         "add-smart-capability",
@@ -72,6 +85,7 @@ SKILL_VARIABLES = {
     "default_review_models": DEFAULT_REVIEW_MODELS,
     "default_intelligence_reasoning_effort": DEFAULT_INTELLIGENCE_REASONING_EFFORT,
     "default_review_reasoning_effort": DEFAULT_REVIEW_REASONING_EFFORT,
+    "default_max_parallel_reviews": DEFAULT_MAX_PARALLEL_REVIEWS,
     "intelligence_models": [model.model_dump() for model in INTELLIGENCE_MODELS],
     "mcp_app_dependencies": MCP_APP_DEPENDENCIES,
 }
