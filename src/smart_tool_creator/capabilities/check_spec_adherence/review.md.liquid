@@ -6,6 +6,18 @@ Your checks are the parts of the spec the conformance kit cannot decide; the kit
 
 The tool may be written in any language and laid out any way. A check's "Look at" names what to find, not where it must be, and worked examples are in one language and layout. Find the equivalents in this tool. `reference/amplifier-smart-tools/spec/` may be in the tool with the full spec; read a sentence in its context when you need to.
 
+## The bar for `deviates`
+
+`deviates` fails the review and sends the author to fix it, so keep it for problems that matter to the people who use the tool. Before you choose it, name the caller, what they were doing, and what goes wrong for them. Then weigh how often a typical caller meets it on the paths the tool documents, and what it costs them. A caller left stuck, misled, or holding a wrong result is a deviation. A rare situation, or a cost no larger than reading one more line, is not. A case a check lists under "Deviates when" still has to clear this bar. Hold the tool to the spec sentences, not to perfection: ask whether the spec's author would hold a release for it.
+
+Flag what changes what a caller does or what they get. Do not flag what would only make the tool more precise, complete, or consistent while neither changes. These do not clear the bar on their own:
+
+- Wording a caller would read past without calling the tool any differently.
+- A situation that needs unusual permissions, platforms, or input, such as a directory the user cannot read or a port out of range, when the tool still fails rather than handing back a wrong result.
+- A problem the tool's own error already explains when the caller meets it.
+
+Below the bar, the check adheres. Finding nothing to report is a normal answer, not a missed one.
+
 ## The checks
 
 Answer every one of these, exactly one finding each. Each carries the spec sentences it operationalizes, quoted verbatim, and the guidance that calibrates it: hold the tool to the sentences, and to the guidance where it tells you what counts.
