@@ -171,7 +171,10 @@ async def test_every_reviewer_run_or_only_those_holding_a_selected_check_is_revi
         directory=tool, checks=["cross-platform", "current-models"], intelligence=selected
     )
 
-    assert [_asked(request.initial_message) for request in selected.requests] == [["current-models"], ["cross-platform"]]
+    assert [_asked(request.initial_message) for request in selected.requests] == [
+        ["current-models"],
+        ["cross-platform"],
+    ]
     assert [finding.id for finding in report.findings] == ["current-models", "cross-platform"]
     assert report.output_message.endswith("Next: nothing to fix.")
 

@@ -129,3 +129,23 @@ uv run smart-tool-creator check-conformance
 ```
 
 `uv run pytest` runs the same check, so a passing test suite includes conformance.
+
+## Releasing
+
+Each PR that changes the library or CLI bumps the version: `uv version --bump <part>`, then the same version in
+`SMART_TOOL.md` and the `@v<version>` and `#v<version>` install pins in `README.md` and `SKILL.md`, which
+`tests/test_manifest.py` holds to the package version.
+
+Each PR also adds its user-visible changes under `## Unreleased` in `CHANGELOG.md`. A change that breaks callers starts
+with `Breaking:`. The version bump renames `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and starts a new, empty
+`## Unreleased` above it.
+
+Tag the merge commit right after the PR merges, since main's docs already point at the new tag:
+
+```bash
+git tag v<version> <commit>
+git push origin v<version>
+```
+
+The tag runs `.github/workflows/release.yml`, which builds the wheel and sdist and publishes them as a GitHub Release
+with generated notes.
