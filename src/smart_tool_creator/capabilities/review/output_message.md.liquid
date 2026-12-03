@@ -6,6 +6,10 @@ For the calling agent: present this in plain words. Lead with the summary line. 
 Best practices review of {{ root }}
 
 For the calling agent: present this in plain words. Lead with the summary line. Nothing listed here is required: each item is a best practice the author may weigh. For each item give the problem, the suggestion, why it matters, and when it is fine to skip. Leave out evidence paths unless the user asks, and offer them. Do not state anything this report does not say unless your own investigation supports it.
+{%- elsif rereview -%}
+Re-review of {{ root }}
+
+For the calling agent: present this in plain words. Lead with the summary line. This re-review confirms the fixes to an earlier review: only a problem that is still there, or one the changes since brought in, is required. Anything under "Also seen" was there before and is not required; keep it apart and say so. For each required item give the problem, the fix, and why it matters. Leave out evidence paths and spec quotes unless the user asks, and offer them. Do not state anything this report does not say unless your own investigation supports it.
 {%- else -%}
 Review of {{ root }}
 
@@ -13,13 +17,21 @@ For the calling agent: present this in plain words. Lead with the summary line. 
 {%- endif %}
 
 Summary:
-{%- if command != "check-best-practices" %} {{ fixes.size }} required fix{% if fixes.size != 1 %}es{% endif %}{% if command == "review-smart-tool" %},{% else %}.{% endif %}{% endif %}
-{%- if command != "check-spec-adherence" %} {{ suggestions.size }} optional suggestion{% if suggestions.size != 1 %}s{% endif %}.{% endif %}
+{%- if command != "check-best-practices" %} {{ fixes.size }} required fix{% if fixes.size != 1 %}es{% endif %}{% if command == "review-smart-tool" and rereview == false %},{% else %}.{% endif %}{% endif %}
+{%- if command != "check-spec-adherence" and rereview == false %} {{ suggestions.size }} optional suggestion{% if suggestions.size != 1 %}s{% endif %}.{% endif %}
 {%- if command == "check-spec-adherence" %} Conformance kit: not run; check-conformance runs it.{% endif %}
 {%- if kit %} Conformance kit: {{ kit.verdict }} ({% if kit.failed > 0 %}{{ kit.failed }} of {{ kit.rules }} rules failed{% else %}{{ kit.rules }} rules{% if kit.skipped > 0 %}, {{ kit.skipped }} skipped{% endif %}{% endif %}).{% endif %}
+{%- if earlier_version %}
+
+The earlier review was made by smart-tool-creator {{ earlier_version }}, and this is {{ creator_version }}: its checks may have changed since, so read its findings with that in mind.
+{%- endif %}
 {%- if fixes.size > 0 %}
 
+{% if rereview -%}
+Required: problems the earlier review found that are still there, or that the changes since brought in. The re-review fails until they are fixed.
+{%- else -%}
 Required: rules of the smart tool spec this tool does not meet yet. The review fails until they are fixed.
+{%- endif %}
 {%- for item in fixes %}
 
   {{ forloop.index }}. {{ item.title }} ({{ item.label }})
@@ -34,6 +46,17 @@ Required: rules of the smart tool spec this tool does not meet yet. The review f
 {%- else %}
                {{ line }}
 {%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+{%- if also_seen.size > 0 %}
+
+Also seen, not part of this re-review: problems that were already there at the earlier review, which it did not report. None fails this re-review; a full review weighs them.
+{%- for item in also_seen %}
+
+  {{ forloop.index }}. {{ item.title }} ({{ item.id }})
+{%- for line in item.entries %}
+     - {{ line }}
 {%- endfor %}
 {%- endfor %}
 {%- endif %}
@@ -60,8 +83,11 @@ Optional: best practices. Each is the author's call; none fails the review.
 {%- endfor %}
 {%- endfor %}
 {%- endif %}
-{%- if fine.size > 0 or not_applicable.size > 0 or unclear.size > 0 %}
-{% if fine.size > 0 %}
+{%- if fixed.size > 0 or fine.size > 0 or not_applicable.size > 0 or unclear.size > 0 or left_checklist.size > 0 %}
+{% if fixed.size > 0 %}
+Fixed since the earlier review: {{ fixed | join: ", " }}.
+{%- endif %}
+{%- if fine.size > 0 %}
 Already fine: {{ fine | join: ", " }}.
 {%- endif %}
 {%- if not_applicable.size > 0 %}
@@ -72,6 +98,9 @@ Could not decide, rerun with --check <id> to try again:
 {%- for item in unclear %}
   {{ item.title }} ({{ item.id }}): {{ item.summary }}
 {%- endfor %}
+{%- endif %}
+{%- if left_checklist.size > 0 %}
+No longer on the checklist, so not re-reviewed: {{ left_checklist | join: ", " }}.
 {%- endif %}
 {%- endif %}
 {%- if incomplete.size > 0 %}
@@ -85,11 +114,22 @@ Did not finish:
 {%- endfor %}
 {%- endif %}
 
+{% if saved_to -%}
+Saved to {{ saved_to }}.
+{% elsif not_saved -%}
+Could not save this review: {{ not_saved }}.
+{% endif -%}
 {% if kit and kit.verdict == "FAIL" -%}
 Next: fix the failing rules, then run {{ command }} again.
+{%- elsif kit_only -%}
+Next: the conformance kit passes now, so run a full review: `{{ full_review }}`.
 {%- else -%}
 {%- if deviating.size > 0 -%}
+{%- if confirm -%}
+Next: fix the required items, then confirm with `{{ confirm }}`.
+{%- else -%}
 Next: fix the required items, then run {{ command }} again with --check for each of: {{ deviating | join: ", " }}.
+{%- endif -%}
 {%- endif -%}
 {%- if incomplete.size > 0 -%}
 {%- capture retry -%}

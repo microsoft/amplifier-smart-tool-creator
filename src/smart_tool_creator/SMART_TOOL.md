@@ -104,7 +104,9 @@ person, and how to add one to a tool that exists.
 To check a smart tool, run `review-smart-tool`: the conformance kit first, then the spec
 adherence review and the best practices review. Use `check-conformance`,
 `check-spec-adherence`, or `check-best-practices` when only one of them is wanted. The
-reviews are model-backed, take minutes, and never change the tool.
+reviews are model-backed, take minutes, and never change the tool. `review-smart-tool` saves
+each review under the per-user state directory, so a later run can confirm its fixes;
+`smart-tool-creator review-smart-tool --help` says where.
 
 ## Install
 

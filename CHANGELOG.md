@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `review-smart-tool --previous-review` re-reviews to confirm the fixes to an earlier review: it runs only what that review left open, and fails only on a problem still there or one the changes since brought in. A problem that was already there and that it did not report is listed under "Also seen" and never fails it.
+- Every `review-smart-tool` run saves its review as JSON under the per-user state directory. The result's `saved_to` names the file, `commit` the tool's git commit, and `creator_version` the version that made it, and a review with deviations ends with the command that confirms their fixes.
+- Spec adherence findings carry `earlier_status` and `also_seen` in a re-review.
+
 ## 0.5.0 (2026-12-02)
 
 - Breaking: `check-spec-adherence` no longer runs the conformance kit, and its report has no `conformance` field. `check-conformance` runs the kit, and `review-smart-tool` runs both.

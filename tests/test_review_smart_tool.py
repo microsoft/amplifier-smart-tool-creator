@@ -2,6 +2,8 @@
 
 import asyncio
 from pathlib import Path
+import re
+import subprocess
 
 import pytest
 from test_agent_provider import FakeIntelligence, FakeRun, Script
@@ -10,16 +12,12 @@ from typer.testing import CliRunner
 from smart_tool_creator.capabilities.check_best_practices.checks import best_practice_checks
 from smart_tool_creator.capabilities.check_conformance import capability as conformance
 from smart_tool_creator.capabilities.check_spec_adherence.checks import spec_checks
+from smart_tool_creator.capabilities.review_smart_tool import capability as combined
 from smart_tool_creator.cli import app
+from smart_tool_creator.core.skill import version
 from smart_tool_creator.intelligence.schemas import AgentResult
 from smart_tool_creator.lib import review_smart_tool
-from smart_tool_creator.schemas import (
-    ConformanceReport,
-    ConformanceRule,
-    SmartToolCreatorError,
-    SmartToolReview,
-    Tier,
-)
+from smart_tool_creator.schemas import ConformanceReport, ConformanceRule, SmartToolCreatorError, SmartToolReview, Tier
 
 SPEC_IDS = [check.id for check in spec_checks()]
 PRACTICE_IDS = [check.id for check in best_practice_checks()]
@@ -32,8 +30,16 @@ OUTPUT_MESSAGE = "The message the library rendered."
 runner = CliRunner()
 
 
-def answers(flagged: set[str] | None = None, failing: str | None = None) -> Script:
-    """A reviewer of either tier: `flagged` checks deviate or get a suggestion, and a run asked `failing` fails."""
+def answers(
+    flagged: set[str] | None = None,
+    failing: str | None = None,
+    unclear: set[str] | None = None,
+    also_seen: dict[str, list[str]] | None = None,
+) -> Script:
+    """A reviewer of either tier: `flagged` checks deviate or get a suggestion, and a run asked `failing` fails.
+
+    `unclear` checks stay unsettled, and `also_seen` is what a re-review's reviewer reports beside each check.
+    """
 
     async def review(run: FakeRun) -> AgentResult:
         asked = _asked(run.request.initial_message)
@@ -43,15 +49,17 @@ def answers(flagged: set[str] | None = None, failing: str | None = None) -> Scri
         for identifier in asked:
             spec = identifier in SPEC_IDS
             flag = identifier in (flagged or set())
-            findings.append(
-                {
-                    "id": identifier,
-                    "status": ("deviates" if spec else "suggestion") if flag else ("adheres" if spec else "good"),
-                    "summary": f"The summary of {identifier}.",
-                    "evidence": [f"lib.py:1 evidence for {identifier}"],
-                    "suggestion": f"Change {identifier}." if flag else "",
-                }
-            )
+            status = ("deviates" if spec else "suggestion") if flag else ("adheres" if spec else "good")
+            finding: dict[str, object] = {
+                "id": identifier,
+                "status": "unclear" if identifier in (unclear or set()) else status,
+                "summary": f"The summary of {identifier}.",
+                "evidence": [f"lib.py:1 evidence for {identifier}"],
+                "suggestion": f"Change {identifier}." if flag else "",
+            }
+            if also_seen is not None:
+                finding["also_seen"] = also_seen.get(identifier, [])
+            findings.append(finding)
         return AgentResult(output={"findings": findings})
 
     return review
@@ -239,12 +247,18 @@ async def test_deviations_come_before_suggestions_and_only_deviations_fail_the_r
         < message.index("Already fine:")
         < message.index("Next:")
     )
-    assert "  1. Everything works from the library (library-first)\n     Problem: The summary of library-first." in message
+    assert (
+        "  1. Everything works from the library (library-first)\n     Problem: The summary of library-first." in message
+    )
     assert "     Fix: Change library-first." in message
     assert "  1. Default models are current (current-models)\n     Problem: The summary of current-models." in message
     assert "     Suggestion: Change current-models." in message
     assert not any(quote.sentence in message for check in spec_checks() for quote in check.spec)
-    assert message.endswith("Next: fix the required items, then run review-smart-tool again with --check for each of: library-first.")
+    assert review.saved_to is not None
+    assert message.endswith(
+        "Next: fix the required items, then confirm with "
+        f"`smart-tool-creator review-smart-tool --directory {tool.resolve()} --previous-review {review.saved_to}`."
+    )
 
     suggested = await review_smart_tool(directory=tool, intelligence=Reviewers(answers(flagged={"current-models"})))
 
@@ -311,3 +325,298 @@ def test_the_cli_refuses_a_tier_that_is_not_one_as_bad_usage() -> None:
     result = runner.invoke(app, ["review-smart-tool", "--tier", "nope"])
 
     assert result.exit_code == 2
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *arguments], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _commit_all(root: Path) -> str:
+    _git(root, "init", "--initial-branch=main")
+    _git(root, "add", ".")
+    _git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "First")
+    return _git(root, "rev-parse", "HEAD")
+
+
+async def _earlier(tool: Path, kit: Kit, script: Script | None = None) -> SmartToolReview:
+    """A full review of `tool` to re-review, with the kit's runs forgotten so a test counts only the re-review's."""
+    previous = await review_smart_tool(directory=tool, intelligence=Reviewers(script))
+    kit.runs.clear()
+    return previous
+
+
+def _schema_properties(run: FakeRun) -> tuple[list[str], list[str]]:
+    schema = run.request.output_schema
+    assert schema is not None
+    items = schema["properties"]["findings"]["items"]
+    return list(items["properties"]), items["required"]
+
+
+def _title(identifier: str) -> str:
+    return next(check.title for check in spec_checks() if check.id == identifier)
+
+
+async def test_every_review_is_saved_for_a_re_review_with_the_commit_it_saw(
+    tool: Path, kit: Kit, reviews_directory: Path
+) -> None:
+    commit = _commit_all(tool)
+
+    review = await review_smart_tool(directory=tool, checks=["is-smart"], intelligence=Reviewers())
+    again = await review_smart_tool(directory=tool, checks=["is-smart"], intelligence=Reviewers())
+
+    assert (review.commit, review.creator_version) == (commit, version())
+    assert review.saved_to is not None
+    assert review.saved_to.parent.parent == reviews_directory
+    assert review.saved_to.parent.name.startswith("tool-")
+    assert SmartToolReview.model_validate_json(review.saved_to.read_text(encoding="utf-8")) == review
+    assert f"Saved to {review.saved_to}." in review.output_message
+    assert again.saved_to is not None
+    assert (again.saved_to.parent, again.saved_to != review.saved_to) == (review.saved_to.parent, True)
+
+
+async def test_a_review_that_cannot_be_saved_is_still_returned_and_says_why(
+    tool: Path, kit: Kit, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    blocked = tmp_path / "blocked"
+    blocked.write_text("", encoding="utf-8")
+    monkeypatch.setattr(combined, "REVIEWS_DIRECTORY", blocked / "reviews")
+
+    review = await review_smart_tool(
+        directory=tool, checks=["library-first"], intelligence=Reviewers(answers(flagged={"library-first"}))
+    )
+
+    assert (review.saved_to, review.commit, review.failed) == (None, None, True)
+    assert "Could not save this review: " in review.output_message
+    assert "Saved to" not in review.output_message
+    assert review.output_message.endswith(
+        "Next: fix the required items, then run review-smart-tool again with --check for each of: library-first."
+    )
+
+
+async def test_a_re_review_runs_only_the_spec_checks_left_open_never_the_kit_or_best_practices(
+    tool: Path, kit: Kit
+) -> None:
+    previous = await _earlier(tool, kit, answers(flagged={"library-first", "current-models"}, unclear={"is-smart"}))
+    fake = Reviewers()
+
+    review = await review_smart_tool(directory=tool, intelligence=fake, previous=previous)
+
+    assert (kit.runs, fake.asked) == ([], ["is-smart", "library-first"])
+    assert (review.conformance, review.best_practices, review.failed) == (None, None, False)
+    assert review.spec_adherence is not None
+    assert [(finding.id, finding.earlier_status, finding.status) for finding in review.spec_adherence.findings] == [
+        ("library-first", "deviates", "adheres"),
+        ("is-smart", "unclear", "adheres"),
+    ]
+    message = review.output_message
+    assert message.startswith(f"Re-review of {tool.resolve()}\n\nFor the calling agent:")
+    assert "\nSummary: 0 required fixes.\n" in message
+    assert f"Fixed since the earlier review: {_title('library-first')}, {_title('is-smart')}." in message
+    assert "Already fine" not in message
+    assert message.endswith("Next: nothing to fix.")
+
+
+async def test_a_re_review_of_a_failing_kit_runs_only_the_kit_then_points_to_a_full_review(
+    tool: Path, kit: Kit
+) -> None:
+    kit.verdict = "FAIL"
+    previous = await _earlier(tool, kit)
+    kit.verdict = "PASS"
+    fake = Reviewers()
+
+    review = await review_smart_tool(directory=tool, intelligence=fake, previous=previous)
+
+    assert (len(kit.runs), fake.runs, fake.preflights) == (1, [], 0)
+    assert (review.spec_adherence, review.best_practices, review.failed) == (None, None, False)
+    assert review.output_message.endswith(
+        "Next: the conformance kit passes now, so run a full review: "
+        f"`smart-tool-creator review-smart-tool --directory {tool.resolve()}`."
+    )
+
+
+async def test_a_re_review_skips_open_checks_no_longer_on_the_checklist_and_names_them(tool: Path, kit: Kit) -> None:
+    previous = await _earlier(tool, kit, answers(flagged={"library-first", "is-smart"}))
+    assert previous.spec_adherence is not None
+    findings = previous.spec_adherence.findings
+    findings[1] = findings[1].model_copy(update={"id": "gone-check"})
+    fake = Reviewers()
+
+    review = await review_smart_tool(directory=tool, intelligence=fake, previous=previous)
+
+    assert fake.asked == ["library-first"]
+    assert "No longer on the checklist, so not re-reviewed: gone-check." in review.output_message
+
+
+@pytest.mark.parametrize(
+    ("earlier", "tiers", "checks", "code"),
+    [
+        ("another-tool", None, None, "previous-review-other-tool"),
+        ("open", ["spec-adherence"], None, "previous-review-with-selection"),
+        ("open", None, ["library-first"], "previous-review-with-selection"),
+        ("all-adhere", None, None, "nothing-to-re-review"),
+        ("left-the-checklist", None, None, "nothing-to-re-review"),
+    ],
+)
+async def test_a_re_review_that_cannot_confirm_anything_is_refused_before_the_kit_or_a_reviewer(
+    tool: Path, kit: Kit, earlier: str, tiers: list[Tier] | None, checks: list[str] | None, code: str
+) -> None:
+    previous = await _earlier(tool, kit, answers(flagged=set() if earlier == "all-adhere" else {"library-first"}))
+    findings = previous.spec_adherence.findings if previous.spec_adherence is not None else []
+    if earlier == "another-tool":
+        previous = previous.model_copy(update={"root": tool.parent})
+    if earlier == "left-the-checklist":
+        findings[0] = findings[0].model_copy(update={"id": "gone-check"})
+    fake = Reviewers()
+
+    with pytest.raises(SmartToolCreatorError) as failure:
+        await review_smart_tool(directory=tool, tiers=tiers, checks=checks, intelligence=fake, previous=previous)
+
+    assert failure.value.code == code
+    assert (kit.runs, fake.runs, fake.preflights) == ([], [], 0)
+    if earlier == "left-the-checklist":
+        assert "gone-check" in failure.value.message
+
+
+async def test_a_re_review_prompt_holds_the_earlier_review_its_commit_and_each_check_s_earlier_finding(
+    tool: Path, kit: Kit
+) -> None:
+    _commit_all(tool)
+    first = Reviewers(answers(flagged={"library-first"}))
+    previous = await review_smart_tool(directory=tool, intelligence=first)
+    read: list[SmartToolReview] = []
+    confirm = answers()
+
+    async def reads_the_earlier_review(run: FakeRun) -> AgentResult:
+        match = re.search(r"The earlier review is at (.+), as JSON\.", run.request.initial_message)
+        assert match is not None
+        read.append(SmartToolReview.model_validate_json(Path(match.group(1)).read_text(encoding="utf-8")))
+        return await confirm(run)
+
+    fake = Reviewers(reads_the_earlier_review)
+    await review_smart_tool(directory=tool, intelligence=fake, previous=previous)
+
+    assert read == [previous]
+    prompt = fake.runs[0].request.initial_message
+    assert "## This is a re-review" in prompt
+    assert f"`git diff {previous.commit}`" in prompt
+    assert f"`git log --oneline {previous.commit}..HEAD`" in prompt
+    assert "- library-first: deviates. The summary of library-first." in prompt
+    assert _schema_properties(fake.runs[0]) == (["id", "status", "summary", "evidence", "suggestion", "also_seen"],) * 2
+    for run in first.runs:
+        assert "re-review" not in run.request.initial_message
+        assert "also_seen" not in run.request.initial_message
+        assert "also_seen" not in _schema_properties(run)[0]
+
+
+async def test_also_seen_has_its_own_section_and_never_fails_a_re_review(tool: Path, kit: Kit) -> None:
+    previous = await _earlier(tool, kit, answers(flagged={"library-first"}))
+    older = "An older problem the earlier review did not report: cli.py:9"
+    fake = Reviewers(answers(also_seen={"library-first": [older]}))
+
+    review = await review_smart_tool(directory=tool, intelligence=fake, previous=previous)
+
+    assert "The tool was not in a git repository at the earlier review" in fake.runs[0].request.initial_message
+    assert review.spec_adherence is not None
+    assert review.spec_adherence.findings[0].also_seen == [older]
+    assert not review.failed
+    message = review.output_message
+    assert "Required:" not in message
+    assert "Also seen, not part of this re-review:" in message
+    assert f"  1. {_title('library-first')} (library-first)\n     - {older}" in message
+    assert f"Fixed since the earlier review: {_title('library-first')}." in message
+    assert message.endswith("Next: nothing to fix.")
+
+
+async def test_a_re_review_names_the_version_that_made_the_earlier_review_when_it_is_another(
+    tool: Path, kit: Kit
+) -> None:
+    previous = await _earlier(tool, kit, answers(flagged={"library-first"}))
+    older = previous.model_copy(update={"creator_version": "0.0.1"})
+
+    same = await review_smart_tool(directory=tool, intelligence=Reviewers(), previous=previous)
+    other = await review_smart_tool(directory=tool, intelligence=Reviewers(), previous=older)
+
+    note = f"The earlier review was made by smart-tool-creator 0.0.1, and this is {version()}"
+    assert "The earlier review was made by" not in same.output_message
+    assert note in other.output_message
+
+
+async def test_a_problem_still_there_fails_the_re_review_and_points_to_confirming_again(tool: Path, kit: Kit) -> None:
+    previous = await _earlier(tool, kit, answers(flagged={"library-first", "is-smart"}))
+
+    review = await review_smart_tool(
+        directory=tool, intelligence=Reviewers(answers(flagged={"library-first"})), previous=previous
+    )
+
+    assert review.failed
+    assert review.saved_to is not None
+    assert review.saved_to != previous.saved_to
+    message = review.output_message
+    assert "Required: problems the earlier review found that are still there" in message
+    assert f"Fixed since the earlier review: {_title('is-smart')}." in message
+    assert message.endswith(
+        "Next: fix the required items, then confirm with "
+        f"`smart-tool-creator review-smart-tool --directory {tool.resolve()} --previous-review {review.saved_to}`."
+    )
+
+
+def test_the_cli_reads_the_previous_review_and_passes_it_to_the_library(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    earlier = SmartToolReview(
+        root=tmp_path,
+        conformance=None,
+        spec_adherence=None,
+        best_practices=None,
+        incomplete=[],
+        failed=True,
+        output_message=OUTPUT_MESSAGE,
+        commit="abc123",
+    )
+    path = tmp_path / "earlier.json"
+    path.write_text(earlier.model_dump_json(), encoding="utf-8")
+    received: dict[str, object] = {}
+
+    async def fake(**keywords: object) -> SmartToolReview:
+        received.update(keywords)
+        return earlier.model_copy(update={"failed": False})
+
+    monkeypatch.setattr("smart_tool_creator.lib.review_smart_tool", fake)
+
+    result = runner.invoke(app, ["review-smart-tool", "--previous-review", str(path)])
+
+    assert (result.exit_code, received["previous"]) == (0, earlier)
+
+
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [
+        (None, "previous-review-unreadable"),
+        ("not json", "previous-review-invalid"),
+        ('{"root": 1}', "previous-review-invalid"),
+        (f'{{"root": 1, "creator_version": "{version()}"}}', "previous-review-invalid"),
+        ('{"root": 1, "creator_version": "0.0.1"}', "previous-review-other-version"),
+    ],
+)
+def test_the_cli_refuses_a_previous_review_it_cannot_read_before_the_review_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str | None, code: str
+) -> None:
+    path = tmp_path / "earlier.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    called: list[object] = []
+
+    async def fake(**keywords: object) -> SmartToolReview:
+        called.append(keywords)
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr("smart_tool_creator.lib.review_smart_tool", fake)
+
+    result = runner.invoke(app, ["review-smart-tool", "--previous-review", str(path)])
+
+    assert isinstance(result.exception, SmartToolCreatorError)
+    assert result.exception.code == code
+    assert str(path) in result.exception.message
+    assert called == []

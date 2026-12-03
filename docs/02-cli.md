@@ -77,11 +77,12 @@ Exits 0 on a completed review, whatever it suggests.
 ## smart-tool-creator review-smart-tool
 
 ```bash
-smart-tool-creator review-smart-tool [--directory PATH] [--tier conformance|spec-adherence|best-practices]... [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high] [--max-parallel-reviews 4]
+smart-tool-creator review-smart-tool [--directory PATH] [--tier conformance|spec-adherence|best-practices]... [--check ID]... [--agent-provider copilot|amplifier-agent|codex|claude] [--model MODEL] [--reasoning-effort high] [--max-parallel-reviews 4] [--previous-review PATH]
 ```
 
 `lib.review_smart_tool(directory, tiers, checks, ...)` with `--tier` and `--check` repeated once per entry. A `--tier` that is not a tier exits 2. 
-Prints the result's `output_message`: a line per tier, failing rules and deviations, tiers that did not finish, suggestions, and the next step. 
+`--previous-review` reads the JSON file an earlier run saved into the `SmartToolReview` that `previous` takes; a file that cannot be read or is not a review exits 1, naming the path, and one another version saved and this one cannot read says to run a full review. 
+Prints the result's `output_message`: a line per tier, failing rules and deviations, tiers that did not finish, suggestions, where the review was saved, and the next step. 
 Exits 1 when the kit failed, a spec check deviates, or a tier did not finish. Suggestions never change the exit code.
 
 ## smart-tool-creator add-smart-capability

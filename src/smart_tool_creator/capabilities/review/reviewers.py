@@ -7,12 +7,18 @@ import tempfile
 from typing import Any, NamedTuple
 
 from liquid import Environment, StrictUndefined
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from smart_tool_creator.core.skill import DISTRIBUTION
 from smart_tool_creator.intelligence.interface import Intelligence
 from smart_tool_creator.intelligence.schemas import AgentRequest, HostWorkspace
-from smart_tool_creator.schemas import DEFAULT_MAX_PARALLEL_REVIEWS, ReasoningEffort, ReviewCheck, SmartToolCreatorError
+from smart_tool_creator.schemas import (
+    DEFAULT_MAX_PARALLEL_REVIEWS,
+    ReasoningEffort,
+    ReviewCheck,
+    SmartToolCreatorError,
+    SmartToolReview,
+)
 
 REVIEW_TIMEOUT_SECONDS = 900
 # Every tier's statuses include it: a check its reviewer left unanswered is reported with it.
@@ -21,6 +27,7 @@ UNANSWERED = "The reviewer returned no finding for this check."
 UNANSWERED_SUMMARY = "The reviewer did not answer this check."
 SCRATCH_PREFIX = f"{DISTRIBUTION}-review-"
 DESCRIPTOR = "smart-tool.json"
+EARLIER_REVIEW = "earlier-review.json"
 
 ENVIRONMENT = Environment(undefined=StrictUndefined)
 
@@ -30,7 +37,7 @@ class ReviewTier(NamedTuple):
 
     command: str  # the capability's command, which a failed reviewer's remedy says to run again
     statuses: tuple[str, ...]  # what a reviewer may answer with, `unclear` among them
-    prompt: Path  # the Liquid template each reviewer is started with, given `root`, `scratch`, and `checks`
+    prompt: Path  # the Liquid template each reviewer is started with, given `root`, `scratch`, `checks`, and `earlier`
 
 
 class Answer(BaseModel):
@@ -41,6 +48,8 @@ class Answer(BaseModel):
     summary: str
     evidence: list[str]
     suggestion: str
+    # Asked for only in a re-review, so a reviewer of a full review is never invited to report more.
+    also_seen: list[str] = Field(default_factory=list)
 
 
 class Submission(BaseModel):
@@ -81,14 +90,16 @@ async def run_reviewers[CheckT: ReviewCheck](
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    previous: SmartToolReview | None = None,
 ) -> list[tuple[CheckT, Answer]]:
     """Every check of `runs` with its reviewer's answer, in the checklist's order.
 
     One reviewer per run, each starting once `limit` lets it. Every reviewer runs to its end even when another fails,
-    and the failure raised is then the first run's in order.
+    and the failure raised is then the first run's in order. With `previous`, each run is a re-review that confirms
+    the fixes to that earlier review's findings.
     """
     answers = await asyncio.gather(
-        *(_review(tier, checks, root, intelligence, model, reasoning_effort, limit) for checks in runs),
+        *(_review(tier, checks, root, intelligence, model, reasoning_effort, limit, previous) for checks in runs),
         return_exceptions=True,
     )
     reviewed: list[tuple[CheckT, Answer]] = []
@@ -118,23 +129,26 @@ async def _review[CheckT: ReviewCheck](
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    previous: SmartToolReview | None,
 ) -> list[tuple[CheckT, Answer]]:
     """One reviewer in the tool's root, with a scratch directory of its own that is gone once the reviewer ends."""
     async with limit:
         # The scratch directory sits outside the tool, so a clone or a download never lands in what is reviewed.
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX, ignore_cleanup_errors=True) as scratch:
+            scratch_path = Path(scratch).resolve()
             prompt = render(
                 tier.prompt,
                 root=str(root),
-                scratch=str(Path(scratch).resolve()),
+                scratch=str(scratch_path),
                 checks=[check.model_dump() for check in checks],
+                earlier=None if previous is None else _earlier(previous, checks, scratch_path),
             )
             run = await intelligence.start(
                 AgentRequest(
                     initial_message=prompt,
                     model=model,
                     workspace=HostWorkspace(path=root),
-                    output_schema=_output_schema(tier, checks),
+                    output_schema=_output_schema(tier, checks, rereview=previous is not None),
                     reasoning_effort=reasoning_effort,
                     timeout_seconds=REVIEW_TIMEOUT_SECONDS,
                 )
@@ -151,6 +165,23 @@ async def _review[CheckT: ReviewCheck](
             remedy=f"Run {tier.command} again.",
         )
     return _answers(checks, _submission(tier, checks, result.output))
+
+
+def _earlier(previous: SmartToolReview, checks: Sequence[ReviewCheck], scratch: Path) -> dict[str, Any]:
+    """What a re-review's reviewer is told of the review it confirms: where to read it, its commit, and its findings."""
+    # A copy in the scratch directory, so the reviewer reads exactly the review it confirms wherever the caller keeps it.
+    review = scratch / EARLIER_REVIEW
+    review.write_text(previous.model_dump_json(indent=2), encoding="utf-8")
+    findings = {finding.id: finding for finding in previous.spec_adherence.findings} if previous.spec_adherence else {}
+    return {
+        "review": str(review),
+        "commit": previous.commit,
+        "findings": [
+            {"id": check.id, "status": findings[check.id].status, "summary": findings[check.id].summary}
+            for check in checks
+            if check.id in findings
+        ],
+    }
 
 
 def _submission(tier: ReviewTier, checks: Sequence[ReviewCheck], output: dict[str, Any] | None) -> Submission:
@@ -199,8 +230,20 @@ def _named(checks: Sequence[ReviewCheck]) -> str:
     return ", ".join(f"'{check.id}'" for check in checks)
 
 
-def _output_schema(tier: ReviewTier, checks: Sequence[ReviewCheck]) -> dict[str, Any]:
-    """The shape a reviewer answers in: one finding per check, and only about the checks it was given."""
+def _output_schema(tier: ReviewTier, checks: Sequence[ReviewCheck], rereview: bool = False) -> dict[str, Any]:
+    """The shape a reviewer answers in: one finding per check, and only about the checks it was given.
+
+    A re-review's finding also carries `also_seen`, the problems that were already there at the earlier review.
+    """
+    properties: dict[str, Any] = {
+        "id": {"type": "string", "enum": [check.id for check in checks]},
+        "status": {"type": "string", "enum": list(tier.statuses)},
+        "summary": {"type": "string"},
+        "evidence": {"type": "array", "items": {"type": "string"}},
+        "suggestion": {"type": "string"},
+    }
+    if rereview:
+        properties["also_seen"] = {"type": "array", "items": {"type": "string"}}
     return {
         "type": "object",
         "properties": {
@@ -208,14 +251,8 @@ def _output_schema(tier: ReviewTier, checks: Sequence[ReviewCheck]) -> dict[str,
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "properties": {
-                        "id": {"type": "string", "enum": [check.id for check in checks]},
-                        "status": {"type": "string", "enum": list(tier.statuses)},
-                        "summary": {"type": "string"},
-                        "evidence": {"type": "array", "items": {"type": "string"}},
-                        "suggestion": {"type": "string"},
-                    },
-                    "required": ["id", "status", "summary", "evidence", "suggestion"],
+                    "properties": properties,
+                    "required": list(properties),
                     "additionalProperties": False,
                 },
             }
