@@ -57,6 +57,7 @@ INTELLIGENCE_MODELS: tuple[IntelligenceModel, ...] = tuple(
         ("copilot", "hydrafusion", "Copilot Fusion High", []),
         ("copilot", "hydrafusion-max", "Copilot Fusion Max", []),
         ("amplifier-agent", "openai/gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
+        ("amplifier-agent", "openai/gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6-astra", "GPT-6 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5", REASONING_EFFORTS),

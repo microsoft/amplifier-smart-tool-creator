@@ -10,6 +10,7 @@
 - The spec adherence review holds `deviates` to a bar: a problem must leave a typical caller stuck, misled, or with a wrong result, so rare situations and wording a caller reads past no longer fail a review.
 - Releases are tagged `v<version>` and published as GitHub Releases. Install commands pin the release tag, so `uv tool upgrade` does not move an install; the Agent Skill and the README say how to find and install a newer release.
 - `--help` no longer carries the tool's own install commands, which are in the README and the Agent Skill.
+- The `amplifier-agent` agent provider takes `openai/gpt-6.2-astra`, as `copilot` and `codex` already take `gpt-6.2-astra`.
 
 ## 0.5.0 (2026-12-02)
 
