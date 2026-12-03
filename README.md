@@ -40,9 +40,9 @@ Install the agent skill and the tool:
 
 ```bash
 # Install the Agent Skill so your agent knows about it.
-npx skills add microsoft/amplifier-smart-tool-creator
+npx skills add microsoft/amplifier-smart-tool-creator#v0.6.0
 # Install the tool, choosing the provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0"
 # Check the install; needs no credentials
 smart-tool-creator manifest
 ```
@@ -50,14 +50,15 @@ smart-tool-creator manifest
 To use it as a library:
 
 ```bash
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0"
 ```
 
-To update:
+To update, find the newest release, then run the install commands again with its tag. Each release is a `v<version>`
+tag and an install stays on its tag, so `uv tool upgrade` does not move it. Before moving a project that uses it as a
+library, read the `Breaking:` entries in the [changelog](CHANGELOG.md).
 
 ```bash
-npx skills update smart-tool-creator   # add -g for global installs
-uv tool upgrade amplifier-smart-tool-creator
+git ls-remote --tags --refs --sort=-v:refname https://github.com/microsoft/amplifier-smart-tool-creator "v*" | head -1
 ```
 
 To uninstall:

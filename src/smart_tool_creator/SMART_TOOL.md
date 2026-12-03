@@ -1,7 +1,7 @@
 ---
 smart_tool_format: 1
 name: smart-tool-creator
-version: 0.5.0
+version: 0.6.0
 description: >
   Creates, validates, and evaluates smart tools that follow the Amplifier Smart Tool
   Spec. Use when you want to package domain expertise as a smart tool, check that an
@@ -104,44 +104,16 @@ person, and how to add one to a tool that exists.
 To check a smart tool, run `review-smart-tool`: the conformance kit first, then the spec
 adherence review and the best practices review. Use `check-conformance`,
 `check-spec-adherence`, or `check-best-practices` when only one of them is wanted. The
-reviews are model-backed, take minutes, and never change the tool.
-
-## Install
-
-```bash
-# as a CLI
-uv tool install "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
-
-# as a library
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
-
-# once, without installing
-uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator" smart-tool-creator --help
-```
-
-`[all]` brings every agent provider the model-backed capabilities run through. Alternatives:
-
-```bash
-# Only the GitHub Copilot agent provider
-uv tool install "amplifier-smart-tool-creator[copilot] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
-# Only the Amplifier Agent agent provider
-uv tool install "amplifier-smart-tool-creator[amplifier-agent] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
-# Only the Codex agent provider
-uv tool install "amplifier-smart-tool-creator[codex] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
-# Only the Claude agent provider
-uv tool install "amplifier-smart-tool-creator[claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
-# Deterministic capabilities only
-uv tool install git+https://github.com/microsoft/amplifier-smart-tool-creator
-```
-
-Verify with `smart-tool-creator manifest`, which needs no credentials. To upgrade, run
-`uv tool upgrade amplifier-smart-tool-creator`.
+reviews are model-backed, take minutes, and never change the tool. `review-smart-tool` saves
+each review under the per-user state directory, so a later run can confirm its fixes;
+`smart-tool-creator review-smart-tool --help` says where.
 
 ## Prerequisites
 
 Deterministic capabilities need only `uv`. Model-backed capabilities run through an agent
 provider, picked with `--agent-provider`, or the first installed of `copilot`,
-`amplifier-agent`, `codex`, and `claude` when omitted:
+`amplifier-agent`, `codex`, and `claude` when omitted. Each is an extra of the package of the
+same name, and `[all]` brings every one; signing in alone does not install it:
 
 - `copilot`: GitHub Copilot, signed in as the GitHub CLI's user. `gh` must be installed and
   `gh auth login` completed with an account that has a Copilot subscription.

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.6.0 (2026-12-03)
+
+- `review-smart-tool --previous-review` re-reviews to confirm the fixes to an earlier review: it runs only what that review left open, and fails only on a problem still there or one the changes since brought in. A problem that was already there and that it did not report is listed under "Also seen" and never fails it.
+- Every `review-smart-tool` run saves its review as JSON under the per-user state directory. The result's `saved_to` names the file, `commit` the tool's git commit, and `creator_version` the version that made it, and a review with deviations ends with the command that confirms their fixes.
+- Spec adherence findings carry `earlier_status` and `also_seen` in a re-review.
+- The spec adherence review holds `deviates` to a bar: a problem must leave a typical caller stuck, misled, or with a wrong result, so rare situations and wording a caller reads past no longer fail a review.
+- Releases are tagged `v<version>` and published as GitHub Releases. Install commands pin the release tag, so `uv tool upgrade` does not move an install; the Agent Skill and the README say how to find and install a newer release.
+- `--help` no longer carries the tool's own install commands, which are in the README and the Agent Skill.
+- The `amplifier-agent` agent provider takes `openai/gpt-6.2-astra`, as `copilot` and `codex` already take `gpt-6.2-astra`.
+
 ## 0.5.0 (2026-12-02)
 
 - Breaking: `check-spec-adherence` no longer runs the conformance kit, and its report has no `conformance` field. `check-conformance` runs the kit, and `review-smart-tool` runs both.

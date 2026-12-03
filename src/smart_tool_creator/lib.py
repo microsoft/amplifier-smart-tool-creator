@@ -193,6 +193,7 @@ async def review_smart_tool(
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
     intelligence: Intelligence | None = None,
+    previous: SmartToolReview | None = None,
 ) -> SmartToolReview:
     """Review a smart tool with the conformance kit, the spec adherence review, and the best practices review.
 
@@ -200,6 +201,11 @@ async def review_smart_tool(
     `checks` picks exactly those check ids of either checklist; with `checks`, the kit runs only when `tiers` also
     names "conformance". When the kit fails, no reviewer runs. Both reviewer tiers share one `max_parallel_reviews`.
     When one reviewer tier fails, the other's report is still returned, and `incomplete` names the one that failed.
+
+    `previous`, an earlier review of the same tool, makes this a re-review that confirms the fixes to it: the kit when
+    it failed, otherwise the spec adherence checks it found deviating or unclear, and never the best practices. Only a
+    problem still there or one the changes since brought in fails it. Every review is saved as JSON under the per-user
+    state directory, and `saved_to` names the file.
     """
     return await combined.review_smart_tool(
         directory=directory,
@@ -210,6 +216,7 @@ async def review_smart_tool(
         reasoning_effort=reasoning_effort,
         max_parallel_reviews=max_parallel_reviews,
         intelligence=intelligence,
+        previous=previous,
     )
 
 

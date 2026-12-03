@@ -51,6 +51,12 @@ Run `<tool> <capability> --help` for each; it has no effects.
 - A skill's opening paragraph disagrees with its own arguments or its worked invocation,
   such as naming an option the arguments do not list or a default they contradict.
 
+## Do not flag
+
+The test is whether an agent with only this help would call the capability wrong or misread
+its result. Do not flag precision it does not need to act, such as a log file's path
+described as the log.
+
 ## Look at
 
 - The capability table or registry in the library, for the full list of capabilities.

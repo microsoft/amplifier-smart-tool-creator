@@ -176,21 +176,26 @@ async def review_smart_tool(
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
     intelligence: Intelligence | None = None,
+    previous: SmartToolReview | None = None,
 ) -> SmartToolReview: ...
 ```
 
 - `tiers`: Any of `"conformance"`, `"spec-adherence"`, `"best-practices"`, or `None` for all three.
 - `checks`: Check ids from either checklist; exactly those run. The kit then runs only when `tiers` also names `"conformance"`. A check whose tier `tiers` leaves out is refused.
 - `max_parallel_reviews`: One limit across the reviewer runs of both tiers.
+- `previous`: An earlier review of the same tool, which makes this a re-review that confirms the fixes to it. It decides what runs, so it takes no `tiers` or `checks`.
 - Other arguments are those of `check_spec_adherence`.
 
-Returns a `SmartToolReview` holding the report of each tier that ran (`conformance`, `spec_adherence`, `best_practices`), `incomplete` (each reviewer tier that failed, with its error's `code`, `message`, and `remedy`), `failed` (the kit failed, a spec check deviates, or a tier did not finish; suggestions never set it), and an `output_message` that leads with a summary line, then lists the required fixes (failing kit rules and spec deviations) apart from the optional suggestions, then what is already fine, tiers that did not finish, and the next step, in plain words for a calling agent to present to a person.
+Returns a `SmartToolReview` holding the report of each tier that ran (`conformance`, `spec_adherence`, `best_practices`), `incomplete` (each reviewer tier that failed, with its error's `code`, `message`, and `remedy`), `failed` (the kit failed, a spec check deviates, or a tier did not finish; suggestions never set it), `commit` (the tool's git `HEAD` when the review started, `None` outside a git repository), `saved_to` (the JSON file the review was saved to, `None` when it could not be), `creator_version` (the smart-tool-creator version that made it, which a re-review compares with its own and names when they differ), and an `output_message` that leads with a summary line, then lists the required fixes (failing kit rules and spec deviations) apart from the optional suggestions, then what is already fine, tiers that did not finish, where the review was saved, and the next step, in plain words for a calling agent to present to a person. With deviations, the next step is the re-review that confirms their fixes.
 
 Behavior:
 
 - Preflight for every selected tier, including the kit's need for `uv`, runs before the kit or any reviewer.
 - The kit is a gate: when it fails, no reviewer runs.
 - When one reviewer tier fails, the other's report is still returned and `incomplete` names the failed one. When nothing finished, the first failure is raised.
+- Every returned review is saved as JSON to `<per-user state directory>/smart-tool-creator/reviews/<tool folder name>-<hash of its path>/<UTC time>.json`, outside the tool. A review that cannot be saved is still returned, and its message says why.
+- A re-review runs the kit when `previous` failed it, otherwise the spec adherence checks it found deviating or unclear, and never the best practices. Each reviewer is given the earlier review and its `commit` to see the changes since, committed or in the working tree. Only a problem still there, or a new one those changes brought in, deviates. A problem already there that the earlier review did not report goes in the finding's `also_seen`, which never fails the review; each finding also carries its `earlier_status`. The message lists what is fixed and keeps "Also seen" apart. When only the kit ran and passes now, the next step is a full review.
+- Raises `SmartToolCreatorError` before anything runs when `previous` is of another tool, comes with `tiers` or `checks`, or leaves nothing to re-review.
 
 ### `add_smart_capability`
 

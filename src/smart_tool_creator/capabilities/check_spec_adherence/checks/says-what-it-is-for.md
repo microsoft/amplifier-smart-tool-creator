@@ -116,6 +116,14 @@ Three named parts, one finding.
   the tool changes and that `--help` already says.
 - *Agent Skill*: the install or upgrade commands are missing.
 
+## Do not flag
+
+The test is whether a reader can decide that the tool fits the job and runs on their
+machine, and get from installed to running. Do not flag detail that the next place they meet
+it already gives them: an install step, its error, or a capability's own help. The system
+libraries a browser needs on some Linux machines, named by the install step that needs them,
+are such detail.
+
 ## Look at
 
 - The manifest, which the descriptor at the distribution root names: the frontmatter, then

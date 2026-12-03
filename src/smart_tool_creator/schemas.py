@@ -57,6 +57,7 @@ INTELLIGENCE_MODELS: tuple[IntelligenceModel, ...] = tuple(
         ("copilot", "hydrafusion", "Copilot Fusion High", []),
         ("copilot", "hydrafusion-max", "Copilot Fusion Max", []),
         ("amplifier-agent", "openai/gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
+        ("amplifier-agent", "openai/gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6-astra", "GPT-6 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5", REASONING_EFFORTS),
@@ -241,6 +242,8 @@ class ReviewCheck(BaseModel):
 # region: Check spec adherence
 
 FindingStatus = Literal["adheres", "deviates", "not-applicable", "unclear"]
+# What a re-review confirms: a check found to deviate, or one its reviewer could not settle.
+OPEN_STATUSES: tuple[FindingStatus, ...] = ("deviates", "unclear")
 
 
 class SpecSentence(BaseModel):
@@ -276,6 +279,14 @@ class Finding(BaseModel):
         description="The spec sentences the check operationalizes, taken from the checklist"
     )
     evidence: list[str] = Field(description="A sentence each with its path:line reference or URL")
+    earlier_status: FindingStatus | None = Field(
+        default=None, description="The check's status in the earlier review a re-review confirms, None outside one"
+    )
+    also_seen: list[str] = Field(
+        default_factory=list,
+        description="In a re-review, problems already there at the earlier review that it did not report, a sentence "
+        "each with its path:line reference; they never fail the review",
+    )
 
 
 class SpecAdherenceReport(BaseModel):
@@ -374,6 +385,17 @@ class SmartToolReview(BaseModel):
     output_message: str = Field(
         description="The required fixes, then the optional suggestions, then tiers that did not finish and the next "
         "step, for the calling agent to present in plain words"
+    )
+    commit: str | None = Field(
+        default=None, description="The tool's git HEAD when the review started, None when it is not in a git repository"
+    )
+    saved_to: Path | None = Field(
+        default=None,
+        description="The JSON file this review was saved to, for a later re-review to confirm fixes against; None when "
+        "it could not be saved",
+    )
+    creator_version: str | None = Field(
+        default=None, description="The smart-tool-creator version that made the review, so a re-review can tell"
     )
 
 

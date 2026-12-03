@@ -23,6 +23,7 @@ from smart_tool_creator.schemas import (
     Finding,
     FindingStatus,
     ReasoningEffort,
+    SmartToolReview,
     SpecAdherenceReport,
     SpecCheck,
 )
@@ -70,11 +71,28 @@ async def review(
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    previous: SmartToolReview | None = None,
 ) -> SpecAdherenceReport:
-    """The reviewers' findings on the tool at `root`, each run waiting on `limit`, which tiers run together share."""
-    reviewed = await run_reviewers(TIER, runs, root, intelligence, model, reasoning_effort, limit)
+    """The reviewers' findings on the tool at `root`, each run waiting on `limit`, which tiers run together share.
+
+    With `previous`, the reviewers confirm the fixes to its findings, and each finding carries its earlier status.
+    """
+    reviewed = await run_reviewers(TIER, runs, root, intelligence, model, reasoning_effort, limit, previous)
+    earlier = (
+        {finding.id: finding.status for finding in previous.spec_adherence.findings}
+        if previous is not None and previous.spec_adherence is not None
+        else {}
+    )
     findings = [
-        Finding.model_validate({**answer.model_dump(), "title": check.title, "why": check.why, "spec": check.spec})
+        Finding.model_validate(
+            {
+                **answer.model_dump(),
+                "title": check.title,
+                "why": check.why,
+                "spec": check.spec,
+                "earlier_status": earlier.get(check.id),
+            }
+        )
         for check, answer in reviewed
     ]
     return SpecAdherenceReport(

@@ -3,10 +3,12 @@
 import asyncio
 from collections.abc import Callable
 import io
+import json
 from pathlib import Path
 import sys
 from typing import Annotated, Any
 
+from pydantic import ValidationError
 import typer
 
 # Typer 0.27 vendors Click, so a command that overrides Click's own hooks has to speak the vendored types.
@@ -30,6 +32,7 @@ from smart_tool_creator.schemas import (
     Language,
     ReasoningEffort,
     SmartToolCreatorError,
+    SmartToolReview,
     Tier,
 )
 
@@ -375,6 +378,14 @@ def review_smart_tool(
             help="How many reviewer runs of both tiers go at once; the rest wait their turn.",
         ),
     ] = DEFAULT_MAX_PARALLEL_REVIEWS,
+    previous_review: Annotated[
+        Path | None,
+        typer.Option(
+            "--previous-review",
+            help="An earlier review's JSON, the file its output names. Re-reviews only what it found, to confirm the "
+            "fixes; takes no --tier or --check.",
+        ),
+    ] = None,
 ) -> None:
     """Review a smart tool: the conformance kit as a gate, then the spec adherence and best practices reviews. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
     review = asyncio.run(
@@ -386,11 +397,51 @@ def review_smart_tool(
             model=model,
             reasoning_effort=reasoning_effort,
             max_parallel_reviews=max_parallel_reviews,
+            previous=_previous_review(previous_review),
         )
     )
     typer.echo(review.output_message)
     if review.failed:
         raise typer.Exit(1)
+
+
+def _previous_review(path: Path | None) -> SmartToolReview | None:
+    if path is None:
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise SmartToolCreatorError(
+            code="previous-review-unreadable",
+            message=f"Could not read the earlier review at {path}: {error.strerror or error}.",
+            remedy='Pass the JSON file an earlier review-smart-tool run names after "Saved to".',
+        ) from None
+    try:
+        return SmartToolReview.model_validate_json(text)
+    except ValidationError as error:
+        saved_by = _saved_by(text)
+        if saved_by is not None and saved_by != lib.version():
+            raise SmartToolCreatorError(
+                code="previous-review-other-version",
+                message=f"{path} was saved by smart-tool-creator {saved_by}, and {lib.version()} cannot read it: "
+                f"{error.errors()[0]['msg']}.",
+                remedy="Run a full review without --previous-review; its output names the file to re-review against.",
+            ) from None
+        raise SmartToolCreatorError(
+            code="previous-review-invalid",
+            message=f"{path} is not a review-smart-tool review: {error}",
+            remedy='Pass the JSON file an earlier review-smart-tool run names after "Saved to", unchanged.',
+        ) from None
+
+
+def _saved_by(text: str) -> str | None:
+    """The smart-tool-creator version a saved review names, None when the text names none."""
+    try:
+        saved = json.loads(text)
+    except ValueError:
+        return None
+    version = saved.get("creator_version") if isinstance(saved, dict) else None
+    return version if isinstance(version, str) else None
 
 
 def _tiers(names: list[str] | None) -> list[Tier] | None:

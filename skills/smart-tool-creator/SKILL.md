@@ -24,13 +24,13 @@ the spec, and evaluates a tool's model-backed capabilities in isolation.
 
 ```bash
 # as a CLI, choosing the agent provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0"
 
 # as a library
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0"
 
 # once, without installing
-uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator" smart-tool-creator --help
+uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0" smart-tool-creator --help
 ```
 
 ## Use it
@@ -42,6 +42,18 @@ a worked invocation, and the result. Never work from memory.
 
 ## Keep it current
 
-Keep the tool up to date for the user by default if the permission mode allows it using `uv tool upgrade amplifier-smart-tool-creator`.
-Keep the skill up to date for the user with `npx skills update smart-tool-creator`, adding `-g` for global installs.
+Keep the tool up to date for the user by default if the permission mode allows it.
+Each release is a `v<version>` tag and an install stays on its tag, so `uv tool upgrade` does not move it.
+Find the newest release:
+
+```bash
+git ls-remote --tags --refs --sort=-v:refname https://github.com/microsoft/amplifier-smart-tool-creator "v*" | head -1
+```
+
+If it is newer than `smart-tool-creator --version`, run the install command again with that tag and the extras
+`uv tool list --show-extras` reports. For a library, run `uv add` again with the new tag.
+A release can break code that imports `smart_tool_creator.lib` or reads the CLI's output, such as a project or a script,
+so do not move such a pin blindly: the `Breaking:` entries in the
+[changelog](https://github.com/microsoft/amplifier-smart-tool-creator/blob/main/CHANGELOG.md) say what changed.
+Update the skill with `npx skills add microsoft/amplifier-smart-tool-creator#<tag>`, adding `-g` for global installs.
 Do not try to get around restrictions or operate against the user's preferences to update tools (or skills).

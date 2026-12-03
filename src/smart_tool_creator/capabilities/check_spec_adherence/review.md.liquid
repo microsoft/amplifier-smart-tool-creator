@@ -6,6 +6,43 @@ Your checks are the parts of the spec the conformance kit cannot decide; the kit
 
 The tool may be written in any language and laid out any way. A check's "Look at" names what to find, not where it must be, and worked examples are in one language and layout. Find the equivalents in this tool. `reference/amplifier-smart-tools/spec/` may be in the tool with the full spec; read a sentence in its context when you need to.
 
+## The bar for `deviates`
+
+`deviates` fails the review and sends the author to fix it, so keep it for problems that matter to the people who use the tool. Before you choose it, name the caller, what they were doing, and what goes wrong for them. Then weigh how often a typical caller meets it on the paths the tool documents, and what it costs them. A caller left stuck, misled, or holding a wrong result is a deviation. A rare situation, or a cost no larger than reading one more line, is not. A case a check lists under "Deviates when" still has to clear this bar. Hold the tool to the spec sentences, not to perfection: ask whether the spec's author would hold a release for it.
+
+Flag what changes what a caller does or what they get. Do not flag what would only make the tool more precise, complete, or consistent while neither changes. These do not clear the bar on their own:
+
+- Wording a caller would read past without calling the tool any differently.
+- A situation that needs unusual permissions, platforms, or input, such as a directory the user cannot read or a port out of range, when the tool still fails rather than handing back a wrong result.
+- A problem the tool's own error already explains when the caller meets it.
+
+Below the bar, the check adheres. Finding nothing to report is a normal answer, not a missed one.
+{% if earlier %}
+## This is a re-review
+
+An earlier review of this tool found problems with your checks, and the author has worked on them since. This review confirms those fixes: it passes unless a fix is incomplete or the changes since the earlier review brought in a new problem.
+
+The earlier review is at {{ earlier.review }}, as JSON. Its `spec_adherence.findings` hold each check's earlier status, summary, suggestion, and evidence. Line numbers in it may have moved.
+{% if earlier.commit %}
+The earlier review saw commit {{ earlier.commit }}. The author may still be working, so look at the working tree, not only at commits. To see what changed since:
+
+- `git diff {{ earlier.commit }}`: every change to tracked files, committed, staged, or not.
+- `git status --short`: files not tracked yet.
+- `git log --oneline {{ earlier.commit }}..HEAD`: the commits.
+{% else %}
+The tool was not in a git repository at the earlier review, so compare it with the earlier evidence to tell what changed.
+{% endif %}
+The earlier finding of each of your checks:
+{% for finding in earlier.findings %}
+- {{ finding.id }}: {{ finding.status }}. {{ finding.summary }}
+{%- endfor %}
+
+For each check:
+
+- A problem the earlier review found that is still there, in full or in part: `deviates`.
+- A new problem that the changes since the earlier review brought in, whether committed, staged, unstaged, or untracked: `deviates` when it clears the bar above, with a summary that says it is new.
+- A problem that was already there at the earlier review, which that review did not report: not a deviation in a re-review. Put it in `also_seen` instead.
+{% endif %}
 ## The checks
 
 Answer every one of these, exactly one finding each. Each carries the spec sentences it operationalizes, quoted verbatim, and the guidance that calibrates it: hold the tool to the sentences, and to the guidance where it tells you what counts.
@@ -32,6 +69,9 @@ Give your final answer once, as one finding per check above, each carrying:
 - `summary`: one plain sentence that someone new to the spec understands. For `deviates`, the main problem; for `adheres`, what is already right; for `not-applicable` or `unclear`, why.
 - `evidence`: one entry per piece of evidence, each one plain sentence saying what is there, then its `path:line` reference or URL. Where a check has named parts, start each entry with the part it is about. In a `deviates` finding, the evidence lists the problems; at most one entry says what is already right, and it starts with `OK:`.
 - `suggestion`: what to change, written as the next section says. Empty when the status is `adheres`.
+{%- if earlier %}
+- `also_seen`: the problems that were already there at the earlier review and that it did not report, written like evidence: one plain sentence each, then its `path:line` reference. Empty when there are none.
+{%- endif %}
 
 ## Writing suggestions and evidence
 
