@@ -1,128 +1,97 @@
-`init` creates a git repository (no remote) holding a tool that already passes the
-conformance kit: manifest, descriptor, library, thin CLI, docs, tests, an `AGENTS.md`
-carrying the spec's principles, and a gitignored `reference/` with shallow clones of the
-spec and the agent provider SDKs to read while developing. The environment is synced and the first commit is
-made.
+`init` creates a new smart tool in a new git repository: manifest, descriptor, library, thin
+CLI, docs, tests, and an `AGENTS.md`, already passing the conformance kit. It syncs the tool's
+environment, makes the first commit, and shallow-clones the spec and the agent provider SDKs
+into a gitignored `reference/` to read while developing. It needs the network. Nothing is
+pushed.
 
 ```bash
-smart-tool-creator init incident-postmortem --description "Writes, reviews, and tracks blameless postmortems from your incident platform's records" --skill --repository https://github.com/org/incident-postmortem
+smart-tool-creator init incident-postmortem \
+  --description "Writes, reviews, and tracks blameless postmortems from your incident platform's records" \
+  --repository https://github.com/org/incident-postmortem \
+  --skill
 ```
 
-```python
-from smart_tool_creator.lib import init
-
-scaffold = init(
-    "incident-postmortem",
-    "Writes, reviews, and tracks blameless postmortems from your incident platform's records",
-    skill=True,
-    repository="https://github.com/org/incident-postmortem",
-)
-scaffold.root, scaffold.files, scaffold.references, scaffold.output_message
-```
+From Python: `init()` in `smart_tool_creator.lib`.
 
 ## Arguments
 
-- `NAME`: the tool's slug, lowercase alphanumeric and hyphens. It becomes the manifest name,
-  the CLI command, and the package name. Required.
-- `--description TEXT`: what the tool is for and when to reach for it, in one sentence; it
+- `NAME`: the tool's slug: lowercase letters, digits, and single hyphens. It becomes the
+  manifest name, the CLI command, and the package name. Required.
+- `--description TEXT`: one sentence on what the tool is for and when to reach for it; it
   becomes the manifest description. Required.
-- `--directory PATH`: where to create it; the name under the current directory when omitted.
-  It must not exist, or must be empty.
-- `--language`: the language the tool is written in. `uv-python`, the default, is the only
-  one.
-- `--agent-provider`: repeatable; an agent provider its model-backed capabilities can run
-  through: `copilot`, `amplifier-agent`, `codex`, or `claude`. Each is an optional extra of
-  the new tool, installed in its environment, with its SDK cloned into `reference/`. Every one
-  when omitted. Library: `agent_providers`, a list, every one when `None`.
-- `--no-agent-providers`: ship none, for a tool whose capabilities are all deterministic: no
-  `intelligence/` package, extras, or provider prerequisites. Library: `agent_providers=[]`.
-  Not together with `--agent-provider`.
+- `--directory PATH`: where to create it. It must not exist, or must be empty. Default:
+  `NAME` under the current directory.
+- `--language`: the language of the tool. `uv-python` is the only one and the default.
+- `--agent-provider NAME`: repeatable; `copilot`, `amplifier-agent`, `codex`, or `claude`, for
+  the tool's model-backed capabilities. Each becomes an optional extra of the tool, installed,
+  with its SDK cloned into `reference/`. Default: all of them. Library: `agent_providers`, a
+  list; `None` for all.
+- `--no-agent-providers`: none, for a tool whose capabilities are all deterministic: no
+  `intelligence/` package and no extras. Not with `--agent-provider`. Library:
+  `agent_providers=[]`.
 - `--skill`: also ship an Agent Skill at `skills/<name>/SKILL.md` that teaches an agent to
-  drive the tool. Off by default.
-- `--repository URL`: the `https://` URL the tool will be cloned from. It is declared in
-  `pyproject.toml`, every install instruction is built on it, and it becomes the `origin`
-  remote; nothing is pushed. Without it, `https://github.com/<owner>/<name>` stands in, there
-  is no remote, and the install instructions do not work until the placeholder is replaced
-  and the tool is pushed.
-- `--mcp-app`: also ship an MCP App, a view of the tool for a person, which the new tool's
-  `app` command serves in a browser and its `mcp` command to a host that renders MCP Apps.
-  It needs `pnpm` and Node 22 or newer. Off by default; see below for when to add one.
+  drive the tool.
+- `--repository URL`: the `https://` URL the tool will be cloned from. It goes into
+  `pyproject.toml` and every install instruction, and becomes the `origin` remote. Without it,
+  `https://github.com/<owner>/<name>` stands in, there is no remote, and the install
+  instructions do not work until the placeholder is replaced and the tool is pushed.
+- `--mcp-app`: also ship an MCP App (see below). Needs `pnpm` and Node 22 or newer.
 
 ## When to add an MCP App
 
-An MCP App is a view of the tool that a person opens in a browser or inside a host that renders MCP Apps.
-It is optional. The library and the CLI do everything without it.
+An MCP App is a view of the tool for a person: the tool's `app` command serves it in a browser,
+and its `mcp` command serves it to a host that renders MCP Apps. The library and the CLI do
+everything without it.
 
 Add one when a person, not only an agent, needs to:
-- See results that text cannot carry: images, 3D models, screenshots, charts, a long report with linked files.
-- Find and compare work over time: every run on the machine, past and running, without IDs or folders.
+- See results text cannot carry: images, 3D models, screenshots, charts, a long report with linked files.
+- Find and compare work over time, past and running, without IDs or folders.
 - Watch long work while it runs: progress, activity, partial results.
-- Give input that is hard to put into words: mark a region, draw, turn a model, pick one of several variants.
-- Do a small action on something they can see: remove it, copy its ID, open its folder.
+- Give input that is hard to put into words: mark a region, draw, turn a model, pick a variant.
+- Act on something they can see: remove it, copy its ID, open its folder.
 
-Do not add one when:
-- The result is text or data that the agent reads and acts on. A good tool result is enough.
-- Only agents or scripts call the tool.
-- The view would show one answer once. A host already renders Markdown and tables.
-- You do not know yet what the person looks at. Build the capability, use it, then decide.
+Skip it when the result is text or data the agent acts on, only agents or scripts call the
+tool, the view would show one answer once, or you do not yet know what the person looks at.
 
-Decide who drives before you build:
-- View only. The agent starts and steers the work. The app shows it. Start here.
-- View and tidy up. The app also has a few actions on things that exist.
-- Workspace. The person starts and steers work in the app, and the agent does the same through the tool.
+Decide who drives before you build. Start with a view only: the agent drives, the app shows
+(a check viewer). Add a few actions on what exists when needed (an environment dashboard with a
+destroy action). Build a workspace, where the person also starts and steers work, only when
+that is the point (a 3D modeling or image workspace).
 
-Examples:
-- A check viewer: every check with its report, evidence gallery, and live activity. View only.
-- An environment dashboard: every environment on the machine and its state, with a destroy action. View and tidy up.
-- A 3D modeling workspace: look at the model from any side, give inputs, steer the agent. Workspace.
-- An image workspace: mark and draw on an image, compare variants, start runs from references. Workspace.
+{% raw %}To add an MCP App to a tool that exists, let `init` render it for the tool's name:
 
-{% raw %}To add an MCP App to a tool that exists, let `init` render the app for the tool's name
-rather than rendering the templates by hand:
-
-1. Scaffold a throwaway tool with the tool's name, description, and options plus `--mcp-app`
-   into a temporary folder. The tool's files give the options: its agent providers are the
-   extras in `pyproject.toml`, and `skills/` exists when `--skill` was given.
+1. Scaffold a throwaway tool into a temporary folder with the tool's name, description, and
+   options plus `--mcp-app`. The tool's agent providers are the extras in its `pyproject.toml`;
+   it has `--skill` when `skills/` exists.
 2. Copy into the tool every file the throwaway got from the templates under
-   `capabilities/init/templates/uv-python/mcp-app`, keeping the folder layout: in the tool, a
-   template's path has the package folder in place of `__package__` and no `.liquid` suffix.
+   `capabilities/init/templates/uv-python/mcp-app`, keeping the layout (the package folder in
+   place of `__package__`, no `.liquid` suffix).
 3. For each template under `capabilities/init/templates/uv-python/base` with a
-   `{% if mcp_app %}` block, add what the block renders, as it reads in the throwaway, to the
-   same file in the tool. This includes the tool's `AGENTS.md`. Also add the reference
-   repositories that `--mcp-app` clones to `setup-for-dev.py` and to the reference list in
-   `AGENTS.md`, as they read in the throwaway.
+   `{% if mcp_app %}` block, add what the block renders in the throwaway to the same file in
+   the tool, `AGENTS.md` included. Also add the reference repositories `--mcp-app` clones to
+   `setup-for-dev.py` and to the reference list in `AGENTS.md`, as in the throwaway.
 4. In the tool, run{% endraw %} `uv add "{{ mcp_app_dependencies | join: '" "' }}"`{% raw %}, then
-   `uv run build-app.py`, which installs the app's packages with pnpm and builds it, then
+   `uv run build-app.py` (installs the app's packages with pnpm and builds it), then
    `uv run pytest` and `prek run --all-files`.
 
-Without a throwaway, render the same templates by hand: in a file that ends in `.liquid`,
-replace `{{ name }}`, `{{ package }}`, `{{ title }}`, and `{{ error_class }}` with the tool's
-slug, package folder, title, and error class, unwrap each `{% raw %}` block by dropping its
-two tags and keeping what they wrap, and drop the suffix.{% endraw %}
+Without a throwaway, render the same templates by hand: in each `.liquid` file, replace
+`{{ name }}`, `{{ package }}`, `{{ title }}`, and `{{ error_class }}` with the tool's slug,
+package folder, title, and error class, unwrap each `{% raw %}` block by dropping its two tags,
+and drop the suffix.{% endraw %}
 
 ## Result
 
-`Scaffold` carries `root`, the new tool's distribution root; `files`, every file written,
-relative to that root; `references`, the repositories cloned into `reference/`; and
-`output_message`, what was created and what to do next in the new tool. The CLI prints
-`output_message`.
-
-Afterwards, work inside the new repository, following the next steps in that message: read
-its `AGENTS.md`, fill in `docs/00-vision.md` and, if the surface is already clear,
-`docs/01-library.md`, then add domain capabilities to its library and run the conformance kit
-as its `CONTRIBUTING.md` describes. The docs come first because they set the stage for
-everything implemented; keep them concise and written for people. Pushing is the user's call,
-as is creating the remote and replacing the placeholder when `--repository` was not given.
+`root` (the new tool's directory), `files` (every file written, relative to `root`),
+`references` (the repositories cloned into `reference/`), and `output_message`, which the CLI
+prints. Then work inside the new repository and follow the "Next" steps in `output_message`.
+Pushing, and creating the remote, is the user's call.
 
 ## Failures
 
-Deterministic, but it needs the network for `uv sync`, the reference clones, and, with
-`--mcp-app`, the app's `pnpm install`.
-
-A failure prints its message to stderr and exits 1: the name is not a slug, the description
-is empty, an agent provider is unknown or named twice, `--repository` is not an `https://`
-URL, the target directory is a file or is not empty, `git` or `uv` is not on `PATH`, or
-`pnpm` with `--mcp-app`, git has no `user.name` or `user.email` for the first commit, a
-reference cannot be cloned, or the app cannot be checked and built. A bad
-invocation, including `--agent-provider` with `--no-agent-providers`, exits 2. Everything knowable is
-checked before a file is written, so a failure caught there leaves no half-built tool.
+The message goes to stderr and the exit code is 1. Checked before a file is written, so
+nothing is left behind: the name is not a slug, the description is empty, `--repository` is
+not `https://`, an agent provider is named twice, the directory is a file or not empty, `git`
+or `uv` (or `pnpm` with `--mcp-app`) is not on `PATH`, or git has no `user.name` or
+`user.email`. A later step (`uv sync`, a reference clone, the app build) that fails leaves a
+partial tool, which must be removed before `init` runs again. A bad invocation, including an
+unknown agent provider or `--agent-provider` with `--no-agent-providers`, exits 2.

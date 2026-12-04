@@ -92,7 +92,7 @@ Three named parts, one finding.
   the jobs it is the wrong choice for, or its non-goals.
 - *Tool `--help`*: the prerequisites and setup a capability needs are named: credentials to
   set, services to start, external programs to have. There is a worked invocation, or a
-  pointer to the capability skills that carry them.
+  pointer to the capability skills.
 - *Tool `--help`*: it leaves out the tool's own install and upgrade commands. Those belong in
   the Agent Skill, and in the README.
 - *Agent Skill*: Agent Skills frontmatter (`name`, `description`, and optionally `license`

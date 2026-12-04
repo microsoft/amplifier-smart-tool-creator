@@ -24,21 +24,21 @@ the spec, and evaluates a tool's model-backed capabilities in isolation.
 
 ```bash
 # as a CLI, choosing the agent provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1"
 
 # as a library
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1"
 
 # once, without installing
-uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.0" smart-tool-creator --help
+uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1" smart-tool-creator --help
 ```
 
 ## Use it
 
 Run `smart-tool-creator --help`. It prints the tool's skill: when to use it, every
 capability, sharp edges, and which files to read. Follow it. Then read the capability's own
-skill with `smart-tool-creator <command> --help` before calling it: it carries the arguments,
-a worked invocation, and the result. Never work from memory.
+skill with `smart-tool-creator <command> --help` before calling it: it carries how to call it
+and what it returns. Never work from memory.
 
 ## Keep it current
 
