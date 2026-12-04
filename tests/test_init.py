@@ -333,7 +333,7 @@ def test_init_with_a_subset_and_a_repository_ships_only_those_agent_providers_an
     assert (header[2], header[3]) == (f"Repository: {repository}", "Version: 0.1.0")
     capability_skill = run(["uv", "run", NAME, "manifest", "--help"], root).stdout
     assert f'<skill_content name="{NAME} manifest">' in capability_skill
-    assert "`manifest` prints the tool's manifest as JSON on stdout" in capability_skill
+    assert "`manifest` prints the tool's manifest as JSON." in capability_skill
     assert "Usage:" in run(["uv", "run", NAME, "manifest", "-h"], root).stdout
     assert run(["uv", "run", NAME, "--version"], root).stdout == f"{NAME} 0.1.0\n"
     resolves = "from release_notes.intelligence.interface import resolve_intelligence; resolve_intelligence('{}')"

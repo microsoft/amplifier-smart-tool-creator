@@ -79,7 +79,7 @@ def load_manifest() -> Manifest
 ## Skill
 
 What an agent reads once it has decided to drive the tool: the manifest body and the capability list, wrapped so the reader knows where the tool's files are.
-Naming a capability returns that capability's own skill instead: the same wrapper, a heading carrying the capability's name, whether it is deterministic or model-backed, and the Markdown in the `skills/` folder beside its code, which covers its arguments, a worked invocation, and its result.
+Naming a capability returns that capability's own skill instead: the same wrapper, a heading carrying the capability's name, whether it is deterministic or model-backed, and the Markdown in the `skills/` folder beside its code, which covers how to call it and what it returns.
 The CLI's `--help` prints exactly this, the tool's at the root and the capability's on a command.
 Raises `{{ error_class }}` when the name is not a capability, naming the ones that are.
 

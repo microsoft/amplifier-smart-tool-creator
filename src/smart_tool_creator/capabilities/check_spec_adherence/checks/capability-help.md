@@ -13,29 +13,29 @@ spec:
   - file: invocation.md
     sentence: >-
       That is the capability's skill, required for every capability: the same shape as the tool's,
-      scoped to one capability, and carrying what the tool's skill leaves out: when to use it,
-      whether it uses AI where that is not obvious, every argument and what it is for, a worked
-      invocation, and the result.
+      scoped to one capability. It carries what the tool's skill leaves out and a caller needs to
+      use the capability without guessing or misreading its result, such as when to use it,
+      whether it uses AI where that is not obvious, the arguments and what they are for, worked
+      invocations, and the result.
 ---
 
 ## What to decide
 
-Whether `<tool> <capability> --help` answers for every capability with what an agent needs
-to call it correctly: when to use it, every argument and what it is for, a worked
-invocation, and the result. This is what an agent reads once it has picked the capability,
-so an omission here is what the agent will get wrong. Check every capability, not a sample.
+Whether `<tool> <capability> --help` lets a caller with only that help call each capability
+correctly and read its result. This is what an agent reads once it has picked the capability,
+so a gap here is what the agent will get wrong. The spec's list is what such help usually
+carries, not a checklist: judge each gap by what a caller would do wrong without it.
 
-Run `<tool> <capability> --help` for each; it has no effects.
+Run `<tool> <capability> --help` for every capability; it has no effects.
 
 ## Adheres when
 
 - `<tool> <capability> --help` prints a skill for each capability, and `-h` prints the terse
   summary.
-- Each skill says when to use the capability, lists every argument the library and the CLI
-  accept with what it is for, shows at least one invocation in the shape a caller would type
-  or write, and describes the result: its fields, or what the text contains.
-- A capability that only prints documentation, such as a command that prints a skill or a
-  guide, has no worked invocation. That is fine.
+- From the skill, a caller can tell when to use the capability, which arguments to pass and
+  what each is for, and what the result holds: its fields, or what the text contains.
+- An argument whose shape its name does not show, such as JSON, a file in a set format, or a
+  value from an earlier step, has an example or a description of that shape.
 - A library parameter that injects an implementation, such as `intelligence` for tests, has
   a one-line purpose. It needs no more.
 - A public library helper that no command exposes is not a capability, and needs no skill of
@@ -44,18 +44,25 @@ Run `<tool> <capability> --help` for each; it has no effects.
 ## Deviates when
 
 - A capability has no skill, or its `--help` is the framework's generated help.
-- An argument the CLI or the library accepts is missing from the skill, or the skill
-  documents an argument that no longer exists.
-- The result section says only that it returns a report, with no fields or content.
-- There is no worked invocation for a capability that does work.
-- A skill's opening paragraph disagrees with its own arguments or its worked invocation,
-  such as naming an option the arguments do not list or a default they contradict.
+- An argument a caller needs is missing from the skill, or the skill documents an argument
+  that no longer exists.
+- A caller cannot form a correct call from the skill, such as a JSON or file argument whose
+  shape is never shown.
+- The result is described too thinly to act on, such as a report with no fields, or in a way
+  a caller would misread, such as a connection check that reads as readiness.
+- A skill's opening paragraph disagrees with its own arguments or examples, such as naming an
+  option the arguments do not list or a default they contradict.
 
 ## Do not flag
 
 The test is whether an agent with only this help would call the capability wrong or misread
-its result. Do not flag precision it does not need to act, such as a log file's path
-described as the log.
+its result. Do not flag:
+
+- A missing worked invocation when the arguments are plain flags a caller can combine from
+  the list.
+- Precision a caller does not need to act, such as a log file's path described as the log.
+- Gaps that would not mislead a caller on their own. Do not collect them as evidence beside
+  one that does.
 
 ## Look at
 

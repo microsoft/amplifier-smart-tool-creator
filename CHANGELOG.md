@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.1 (2026-12-04)
+
+- The `capability-help` spec adherence check asks whether a caller with only a capability's help can call it correctly and read its result, following the spec's revised wording. A missing worked invocation or a small gap no longer fails a review on its own.
+- `add-smart-capability` and the `init` templates write shorter capability skills: a worked invocation only where the arguments alone would leave a caller guessing.
+- Every capability's `--help` is shorter.
+
 ## 0.6.0 (2026-12-03)
 
 - `review-smart-tool --previous-review` re-reviews to confirm the fixes to an earlier review: it runs only what that review left open, and fails only on a problem still there or one the changes since brought in. A problem that was already there and that it did not report is listed under "Also seen" and never fails it.

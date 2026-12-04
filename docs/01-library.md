@@ -112,7 +112,7 @@ stdout-and-stderr            results on stdout, diagnostics on stderr
 state-changes-are-clear      every file and other change is named, none in the install tree
 actions-and-next-steps       results say what was done and what next; partial results and failures are plain
 minor
-  capability-help            every capability's --help has its arguments, an invocation, and the result
+  capability-help            every capability's --help is enough to call it and read its result
   smart-capabilities-clear   a caller can tell which capabilities use AI
   unconfigured-smarts-fail   a smart path with nothing configured fails and names what to configure
   says-what-it-is-for        the manifest, the tool's --help, and any Agent Skill say what the tool is for

@@ -1,79 +1,59 @@
-`add-smart-capability` extends a smart tool that already exists: an agent reads the tool,
-implements one model-backed capability in its library, exposes it from the CLI, writes the
-tests and the docs, then runs the tool's own checks (`uv run pytest`, the conformance kit,
-and `prek run --all-files` when `prek` is installed) and fixes what they report. Nothing is
-committed; the working tree is left for you to review.
+`add-smart-capability` adds one model-backed capability to an existing smart tool. An agent
+implements it in the tool's library, exposes it from the CLI, writes its tests and docs, then
+runs the tool's checks (`uv run pytest`, `prek run --all-files`, and the conformance kit) and
+fixes what fails. It edits the tool's files in place and commits nothing, so review the result
+with `git diff`.
 
 ```bash
 smart-tool-creator add-smart-capability \
-  "Given an incident id, fetch its chat transcript and alert timeline from the incident platform and draft a blameless postmortem: summary, impact, contributing factors, and action items with owners" \
+  "Given an incident id, draft a blameless postmortem from its chat transcript and alert timeline: summary, impact, contributing factors, and action items with owners" \
   --directory ~/src/incident-postmortem \
-  --context "The platform client is src/incident_postmortem/platform.py; fetch through it, never call the API directly" \
-  --context "Our postmortem template is at ~/notes/postmortem-template.md; match its headings"
+  --context "Fetch through the client in src/incident_postmortem/platform.py" \
+  --context ~/notes/postmortem-template.md
 ```
 
-```python
-import asyncio
-from pathlib import Path
-
-from smart_tool_creator.lib import add_smart_capability
-
-added = asyncio.run(
-    add_smart_capability(
-        "Given an incident id, fetch its chat transcript and alert timeline from the incident platform "
-        "and draft a blameless postmortem: summary, impact, contributing factors, and action items with owners",
-        directory=Path("~/src/incident-postmortem").expanduser(),
-        context=[
-            "The platform client is src/incident_postmortem/platform.py; fetch through it, never call the API directly",
-            "Our postmortem template is at ~/notes/postmortem-template.md; match its headings",
-        ],
-    )
-)
-added.report, added.checks, added.fix_rounds, added.output_message
-```
+From Python: `add_smart_capability()` in `smart_tool_creator.lib`, async (`asyncio.run`).
+`context` is a list of strings.
 
 ## Arguments
 
 - `REQUEST`: the whole brief for one capability: what it does, for whom, and what it takes in
   and gives back. Required.
-- `--directory PATH`: the smart tool to work in; the current directory when omitted. It must
-  hold a `smart-tool.json` at its root, and no parent is searched, so a workspace holding
-  several tools is never extended by accident. It must also have an `Intelligence` interface
-  at `src/<package>/intelligence/interface.py` for the capability to run through, which a
-  tool scaffolded with `--no-agent-providers` does not. The capability takes the form that
-  interface sets.
-- `--context TEXT`: repeatable free text, usually paths to notes, transcripts, or exemplars
-  the agent should read before it designs anything. It reads the paths itself, so name them
-  rather than pasting their contents.
-- `--agent-provider`: what the agent runs through, `{{ agent_providers | join: "` or `" }}`. The
-  first installed, in that order, when omitted.
-- `--model`: the model the agent runs on: a Copilot model id for `copilot`,
-  `<provider>/<model>` for `amplifier-agent` (for instance
-  `{{ default_intelligence_models["amplifier-agent"] }}`), a Codex model id for `codex`, a
-  Claude model id for `claude`. Defaults to `{{ default_intelligence_models.copilot }}` on
-  `copilot`, `{{ default_intelligence_models["amplifier-agent"] }}` on `amplifier-agent`,
-  `{{ default_intelligence_models.codex }}` on `codex`, and
-  `{{ default_intelligence_models.claude }}` on `claude`.
-- `--reasoning-effort`: how hard the model thinks before it acts, one of `low`, `medium`,
-  `high`, `xhigh`, `max`. Defaults to `{{ default_intelligence_reasoning_effort }}`, or none for a model that takes
-  none. Applies to every agent provider.
-- `intelligence`, library only: the `Intelligence` implementation the agent runs through,
-  which wins over `agent_provider`; `resolve_intelligence(agent_provider)` when omitted. Tests
-  inject a fake.
+- `--directory PATH`: the smart tool to extend. Default: the current directory. It must hold a
+  `smart-tool.json` at its root (parents are not searched) and an `Intelligence` interface at
+  `src/<package>/intelligence/interface.py`, which a tool made with `--no-agent-providers` lacks.
+- `--context TEXT`: repeatable; notes, or paths to files the agent reads before it designs
+  anything. Name paths rather than pasting their contents.
+- `--agent-provider NAME`: one of `{{ agent_providers | join: "`, `" }}`. Default: the first
+  installed, in that order.
+- `--model ID`: a model id of that agent provider (`<provider>/<model>` for `amplifier-agent`);
+  `list-intelligence-models` lists them. Default: `{{ default_intelligence_models.copilot }}`
+  on `copilot`, `{{ default_intelligence_models["amplifier-agent"] }}` on `amplifier-agent`,
+  `{{ default_intelligence_models.codex }}` on `codex`, `{{ default_intelligence_models.claude }}`
+  on `claude`.
+- `--reasoning-effort LEVEL`: `low`, `medium`, `high`, `xhigh`, or `max`. Default:
+  `{{ default_intelligence_reasoning_effort }}`, or none for a model that takes none.
+- `intelligence`: library only; an `Intelligence` to run through instead of `agent_provider`,
+  for tests.
 
 ## Result
 
-`AddedCapability` carries `root`, the extended tool's distribution root; `report`, the
-agent's final message, which names the capability, the files it touched, the command to try
-it, and its caveats; `checks`, one entry per check with its `name`, `command`, `status`
-(`passed`, `failed`, or `skipped`), and the tail of its output when it failed or the reason
-when it was skipped; `fix_rounds`, the extra agent runs spent on failing checks, at most 2;
-and `output_message`, all of that for the calling agent, which is what the CLI prints.
+- `report`: the agent's final message: the capability, the files it touched, the command to
+  try it, and caveats.
+- `checks`: one per check with `name`, `command`, `status` (`passed`, `failed`, or
+  `skipped`), and `output` (the end of a failure's output, or why it was skipped). prek is
+  skipped when the tool has no `.pre-commit-config.yaml` or `prek` is not on `PATH`; the
+  conformance kit is skipped when it could not run.
+- `fix_rounds`: extra agent runs spent on failing checks, at most 2.
+- `output_message`: all of this for the calling agent; the CLI prints it.
 
-The prek check is skipped, never failed, when the tool has no `.pre-commit-config.yaml` or
-`prek` is not on `PATH`; the conformance check is skipped when the kit itself could not run,
-and names the failing rules when it fails. A check still failing when the work stops is returned rather than
-raised and named in the message, and the CLI exits 1; the work stays in the tool's working
-tree either way, and what it is worth is the caller's call.
-Cancelling the call, or Ctrl-C on the CLI, cancels the agent and leaves its edits in the
-working tree.
+When a check still fails at the end, the CLI exits 1. The edits stay in the working tree either
+way, as they do when the call is cancelled or interrupted with Ctrl-C.
+
+## Failures
+
+The message goes to stderr and the exit code is 1. Found before the agent starts: no
+`smart-tool.json` (run `init` first), no `Intelligence` interface, an empty request, `uv` not
+on `PATH`, or an agent provider that is not installed or signed in (the message names what to
+install or set; see Prerequisites in `smart-tool-creator --help`). If the agent itself fails,
+check `git status` in the tool for partial edits. A bad invocation exits 2.
