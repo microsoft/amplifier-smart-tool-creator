@@ -194,7 +194,10 @@ def assert_setup_for_dev_clones_then_updates_references(root: Path, workspace: P
 def conforms(root: Path, skipped: int = 0) -> None:
     """The tool's own checks pass, it is still as committed, and the spec's conformance kit passes it."""
     passes(["prek", "run", "--all-files"], root)
-    passes(["uv", "run", "pytest"], root)
+    tests = run(["uv", "run", "pytest"], root)
+    assert tests.returncode == 0, f"{tests.stdout}\n{tests.stderr}"
+    # A new tool's test run is clean, so a deprecation a developer sees there is one their own change brought.
+    assert "PytestDeprecationWarning" not in tests.stdout + tests.stderr
     assert run(["git", "status", "--porcelain"], root).stdout.strip() == ""
     kit = Path("reference") / "amplifier-smart-tools" / "conformance" / "run.py"
     conformance = run(["uv", "run", "--", "uv", "run", "--no-project", str(kit), ".", "--json-only"], root)
@@ -423,6 +426,93 @@ def test_init_with_an_mcp_app_and_no_agent_providers_ships_a_working_app_built_i
     conforms(root, skipped=1)
 
 
+def test_init_scaffolds_beside_a_project_s_own_skills_and_leaves_them_uncommitted(tmp_path: Path) -> None:
+    root = tmp_path / NAME
+    kept = root / ".agents" / "skills" / "designing-a-smart-tool" / "SKILL.md"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("---\nname: designing-a-smart-tool\n---\n", encoding="utf-8")
+
+    result = init(NAME, DESCRIPTION, directory=root, agent_providers=[])
+
+    assert result.not_written == []
+    assert "left as they were" not in result.output_message
+    assert "committed to a new git repository with no remote" in result.output_message
+    assert "git push -u origin main" in result.output_message
+    committed = run(["git", "ls-files"], root).stdout.split()
+    assert sorted(committed) == sorted([*(str(file) for file in result.files), "uv.lock"])
+    assert run(["git", "status", "--porcelain"], root).stdout == "?? .agents/\n"
+    assert kept.read_text(encoding="utf-8") == "---\nname: designing-a-smart-tool\n---\n"
+    invoked = run(["uv", "run", NAME, "manifest"], root)
+    assert invoked.returncode == 0, invoked.stderr
+    assert json.loads(invoked.stdout)["name"] == NAME
+
+
+def test_init_in_a_repository_leaves_its_files_history_and_uncommitted_changes_as_they_were(tmp_path: Path) -> None:
+    root = tmp_path / NAME
+    root.mkdir()
+    origin = "https://github.com/example/kept"
+    passes(["git", "init", "--initial-branch=trunk"], root)
+    passes(["git", "remote", "add", "origin", origin], root)
+    first = commit_file(root, "notes.md")
+    (root / "notes.md").write_text("modified", encoding="utf-8")
+    (root / "staged.md").write_text("staged", encoding="utf-8")
+    passes(["git", "add", "staged.md"], root)
+    readme = b"# Kept\r\nWritten before init.\n"
+    (root / "README.md").write_bytes(readme)
+    (root / "ideas with a space.txt").write_text("unrelated", encoding="utf-8")
+
+    result = init(NAME, DESCRIPTION, directory=root, agent_providers=[], skill=True, repository=f"{origin}-tool")
+
+    assert result.not_written == [Path("README.md")]
+    assert (root / "README.md").read_bytes() == readme
+    for relative in SPEC_REQUIRED + SHIPPED_ALONGSIDE:
+        if relative != "README.md":
+            assert Path(relative) in result.files, relative
+            assert (root / relative).is_file(), relative
+    assert "left as they were, since they were already there, and not committed:\n    README.md\n" in (
+        result.output_message
+    )
+    assert f"committed to the git repository already there whose origin is {origin}" in result.output_message
+    assert "git push -u origin trunk" in result.output_message
+
+    assert run(["git", "branch", "--show-current"], root).stdout.strip() == "trunk"
+    assert run(["git", "remote", "get-url", "origin"], root).stdout.strip() == origin
+    assert run(["git", "rev-parse", "HEAD~1"], root).stdout.strip() == first
+    scaffolded = run(["git", "show", "--name-only", "--format=", "HEAD"], root).stdout.split("\n")
+    assert sorted(filter(None, scaffolded)) == sorted([*(str(file) for file in result.files), "uv.lock"])
+    assert run(["git", "diff", "--name-only"], root).stdout == "notes.md\n"
+    assert (root / "notes.md").read_text(encoding="utf-8") == "modified"
+    assert run(["git", "diff", "--cached", "--name-only"], root).stdout == "staged.md\n"
+    untracked = run(["git", "ls-files", "--others", "--exclude-standard"], root).stdout.splitlines()
+    assert untracked == ["README.md", "ideas with a space.txt"]
+
+
+def test_a_failed_step_after_files_were_left_as_they_were_names_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / NAME
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    real = subprocess.run
+
+    def fails_to_sync(command: list[str], **keywords: Any) -> subprocess.CompletedProcess[str]:
+        if command[:2] == ["uv", "sync"]:
+            return subprocess.CompletedProcess(command, 1, "", "No `project.name` found.")
+        return real(command, **keywords)
+
+    monkeypatch.setattr(scaffold.subprocess, "run", fails_to_sync)
+
+    with pytest.raises(SmartToolCreatorError) as failure:
+        init(NAME, DESCRIPTION, directory=root, agent_providers=[])
+
+    assert failure.value.code == "init-step-failed"
+    assert failure.value.message.endswith(
+        f"{root} already held these files, which init left as they were; any of them may be the cause: pyproject.toml."
+    )
+    assert f"Remove what init added to {root}, keeping what was there before" in failure.value.remedy
+    assert (root / "pyproject.toml").read_text(encoding="utf-8") == "[project]\n"
+
+
 def test_the_templates_name_no_other_tool() -> None:
     agents = scaffold.TEMPLATES_ROOT / "uv-python" / "base" / "AGENTS.md.liquid"
     for template in scaffold.TEMPLATES_ROOT.rglob("*"):
@@ -444,7 +534,6 @@ def test_the_templates_name_no_other_tool() -> None:
         (NAME, DESCRIPTION, {"agent_providers": ["gemini"]}, None, "unknown-agent-provider"),
         (NAME, DESCRIPTION, {"agent_providers": ["codex", "copilot", "codex"]}, None, "repeated-agent-provider"),
         (NAME, DESCRIPTION, {}, "a-file", "directory-is-a-file"),
-        (NAME, DESCRIPTION, {}, "a-full-directory", "directory-not-empty"),
         (NAME, DESCRIPTION, {}, "git", "git-not-installed"),
         (NAME, DESCRIPTION, {}, "uv", "uv-not-installed"),
         (NAME, DESCRIPTION, {"agent_providers": [], "mcp_app": True}, "pnpm", "pnpm-not-installed"),
@@ -465,9 +554,6 @@ def test_init_refuses_what_it_cannot_scaffold_by_name_before_writing_anything(
     match condition:
         case "a-file":
             root.write_text("", encoding="utf-8")
-        case "a-full-directory":
-            root.mkdir()
-            (root / "notes.md").write_text("", encoding="utf-8")
         case "no-git-identity":
             monkeypatch.setattr(
                 scaffold.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1, "", "")

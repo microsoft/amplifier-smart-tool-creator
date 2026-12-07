@@ -88,6 +88,8 @@ class AmplifierAgentRun:
         self._reader: asyncio.Task[TurnResult] | None = None
         self._last_text = ""
         self._buffer: list[str] = []
+        self._parts = 0
+        self._message_start = 0
         self._steering: list[str] = []
         self._finished = False
         self._cancelling = False
@@ -222,6 +224,7 @@ class AmplifierAgentRun:
 
     async def _take_turn(self, session: Session, content: list[ContentPart]) -> TurnResult:
         """Start one turn and wait for its terminal event; a turn with no text keeps the earlier turn's."""
+        self._parts = self._message_start = 0
         turn = await session.start_turn(TurnInput(content=content))
         self._turn = turn
         # The reader outlives a timeout of this wait, so the turn can still be drained to its terminal event.
@@ -235,7 +238,9 @@ class AmplifierAgentRun:
         if reader.cancelled():
             return TurnResult(state="cancelled")
         result = reader.result()
-        text = "".join(part.text for part in result.content or [])
+        # The result holds every text part the turn streamed, through all of the model's replies, so the final
+        # message is the parts from where the last one began.
+        text = "".join(part.text for part in (result.content or [])[self._message_start :])
         if text:
             self._last_text = text
         return result
@@ -307,7 +312,10 @@ class AmplifierAgentRun:
                     case UsageEvent(snapshot=snapshot) if _reported(snapshot):
                         known = snapshot
                     case OutputDelta() as delta:
+                        if not self._buffer:
+                            self._message_start = self._parts
                         self._buffer.extend(part.text for part in delta.content)
+                        self._parts += len(delta.content)
                     case ReasoningFinal() as reasoning if reasoning.text.strip():
                         self._flush()
                         self._emit("reasoning", reasoning.text, {}, event)
@@ -479,7 +487,7 @@ async def _probe(provider: str, model: str) -> None:
             message=f"Amplifier Agent cannot run {provider}/{model}: {describe(error)}",
             remedy=f"Set up the provider and its credentials as {PROVIDERS_DOCUMENTATION} describes, or pass another "
             "model as <provider>/<model>.",
-        ) from None
+        ) from error
     await agent.close()
 
 

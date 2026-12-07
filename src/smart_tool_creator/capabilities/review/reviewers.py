@@ -20,7 +20,6 @@ from smart_tool_creator.schemas import (
     SmartToolReview,
 )
 
-REVIEW_TIMEOUT_SECONDS = 900
 # Every tier's statuses include it: a check its reviewer left unanswered is reported with it.
 UNCLEAR = "unclear"
 UNANSWERED = "The reviewer returned no finding for this check."
@@ -82,6 +81,16 @@ def parallel_limit(max_parallel_reviews: int) -> asyncio.Semaphore:
     return asyncio.Semaphore(max_parallel_reviews)
 
 
+def require_timeout(timeout_seconds: int | None) -> None:
+    """Refuse a reviewer time limit no reviewer could finish within, before anything runs."""
+    if timeout_seconds is not None and timeout_seconds < 1:
+        raise SmartToolCreatorError(
+            code="invalid-timeout",
+            message=f"The timeout is {timeout_seconds} seconds.",
+            remedy="Give a timeout of 1 second or more, or leave it out for no limit.",
+        )
+
+
 async def run_reviewers[CheckT: ReviewCheck](
     tier: ReviewTier,
     runs: list[list[CheckT]],
@@ -90,16 +99,20 @@ async def run_reviewers[CheckT: ReviewCheck](
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    timeout_seconds: int | None,
     previous: SmartToolReview | None = None,
 ) -> list[tuple[CheckT, Answer]]:
     """Every check of `runs` with its reviewer's answer, in the checklist's order.
 
-    One reviewer per run, each starting once `limit` lets it. Every reviewer runs to its end even when another fails,
-    and the failure raised is then the first run's in order. With `previous`, each run is a re-review that confirms
-    the fixes to that earlier review's findings.
+    One reviewer per run, each starting once `limit` lets it and taking up to `timeout_seconds`, None for no limit.
+    Every reviewer runs to its end even when another fails, and the failure raised is then the first run's in order.
+    With `previous`, each run is a re-review that confirms the fixes to that earlier review's findings.
     """
     answers = await asyncio.gather(
-        *(_review(tier, checks, root, intelligence, model, reasoning_effort, limit, previous) for checks in runs),
+        *(
+            _review(tier, checks, root, intelligence, model, reasoning_effort, limit, timeout_seconds, previous)
+            for checks in runs
+        ),
         return_exceptions=True,
     )
     reviewed: list[tuple[CheckT, Answer]] = []
@@ -129,6 +142,7 @@ async def _review[CheckT: ReviewCheck](
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    timeout_seconds: int | None,
     previous: SmartToolReview | None,
 ) -> list[tuple[CheckT, Answer]]:
     """One reviewer in the tool's root, with a scratch directory of its own that is gone once the reviewer ends."""
@@ -150,7 +164,7 @@ async def _review[CheckT: ReviewCheck](
                     workspace=HostWorkspace(path=root),
                     output_schema=_output_schema(tier, checks, rereview=previous is not None),
                     reasoning_effort=reasoning_effort,
-                    timeout_seconds=REVIEW_TIMEOUT_SECONDS,
+                    timeout_seconds=timeout_seconds,
                 )
             )
             try:

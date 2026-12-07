@@ -21,28 +21,34 @@ For manual setup, see [Installation](#installation).
 
 ## About
 
-Smart Tool Creator builds [smart tools](https://github.com/microsoft/amplifier-smart-tools). It scaffolds the structure the spec requires, checks a tool against the spec's conformance kit, reviews it against the parts of the spec the kit cannot decide and against best practices beyond the spec, and adds model-backed capabilities to it.
+Smart Tool Creator builds [smart tools](https://github.com/microsoft/amplifier-smart-tools).
+It scaffolds the structure the spec requires, checks a tool against the spec's conformance kit, reviews it against the parts of the spec the kit cannot decide and against best practices beyond the spec, and turns what you know into a built tool, or extends one.
 
-We support [GitHub Copilot SDK](https://github.com/github/copilot-sdk), [Amplifier Agent](https://github.com/microsoft/amplifier-agent), the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python), and the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python).
+Your coding agent can hand the whole build to `build-smart-tool`, which runs one agent that follows the same skills.
+Or it can build the tool itself by following the creator's skills for researching a domain, designing a smart tool, and building its capabilities.
+
+We support the [Microsoft Copilot SDK](https://github.com/microsoft/copilot-sdk), [Amplifier Agent](https://github.com/microsoft/amplifier-agent), the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python), and the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python).
 
 ## Installation
 
 Prerequisites:
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.9.17 or newer
+- [Git](https://git-scm.com/), for uv to fetch the tool from its repository. `init` also makes the new tool's first commit with it, so set `user.name` and `user.email` with `git config --global`.
 - For the model-backed capabilities, one of:
   - `copilot` agent provider: [GitHub CLI](https://cli.github.com/) signed in to an account with a [GitHub Copilot subscription](https://github.com/github/copilot-cli#prerequisites).
   - `amplifier-agent` agent provider: the model provider's credentials, for instance `OPENAI_API_KEY` for the default `openai/...` models. See [providers](https://github.com/microsoft/amplifier-agent/blob/main/docs/providers.md).
   - `codex` agent provider: the [Codex CLI](https://github.com/openai/codex) signed in with ChatGPT or an API key. See [authentication](https://developers.openai.com/codex/auth).
   - `claude` agent provider: `ANTHROPIC_API_KEY`, or any of its other supported modes of [authentication](https://code.claude.com/docs/en/agent-sdk/quickstart).
+- [Node.js](https://nodejs.org/) 22.20 or later, for the `npx skills` commands.
 - (Optional) Install the Smart Tools skill so your agent knows about Smart Tools: `npx skills add microsoft/amplifier-smart-tools`
 
 Install the agent skill and the tool:
 
 ```bash
 # Install the Agent Skill so your agent knows about it.
-npx skills add microsoft/amplifier-smart-tool-creator#v0.6.1
+npx skills add microsoft/amplifier-smart-tool-creator#v0.7.0
 # Install the tool, choosing the provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0"
 # Check the install; needs no credentials
 smart-tool-creator manifest
 ```
@@ -50,7 +56,7 @@ smart-tool-creator manifest
 To use it as a library:
 
 ```bash
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0"
 ```
 
 To update, find the newest release, then run the install commands again with its tag. Each release is a `v<version>`
@@ -95,8 +101,23 @@ smart-tool-creator check-spec-adherence --directory ./incident-postmortem --agen
 # Suggest what the author may improve beyond the spec; never a failure (model-backed)
 smart-tool-creator check-best-practices --directory ./incident-postmortem
 
-# Add one model-backed capability to an existing smart tool, verified against that tool's own checks (model-backed)
-smart-tool-creator add-smart-capability "Given an incident id, fetch its chat transcript and alert timeline from the incident platform and draft a blameless postmortem: summary, impact, contributing factors, and action items with owners" --directory ./incident-postmortem
+# Build a smart tool, in a new directory or in place in an existing repository, or extend one, with one agent; continue it later with --resume <build_id> (model-backed)
+smart-tool-creator build-smart-tool "Draft blameless postmortems from an incident's chat transcript and alert timeline" --directory ./incident-postmortem --context "Findings from past postmortem sessions: ./notes/postmortem-findings.md"
+
+# The same build in a process of its own; it prints the build's id and how to follow it
+smart-tool-creator build-smart-tool "Draft blameless postmortems from an incident's chat transcript and alert timeline" --directory ./incident-postmortem --detach
+
+# Watch, steer, or cancel a running build, find builds again, and read one with its report
+smart-tool-creator read-build-activity <build_id> --tail-events 3
+smart-tool-creator steer-build <build_id> "Leave out the MCP App"
+smart-tool-creator cancel-build <build_id>
+smart-tool-creator list-builds --directory ./incident-postmortem
+smart-tool-creator read-build <build_id>
+
+# Print the skills for researching a domain, designing a smart tool, and building one of its capabilities
+smart-tool-creator researching-a-domain-skill
+smart-tool-creator designing-a-smart-tool-skill
+smart-tool-creator building-capabilities-skill
 ```
 
 See the [CLI reference](docs/02-cli.md) for every flag and the [library reference](docs/01-library.md) for the Python surface.

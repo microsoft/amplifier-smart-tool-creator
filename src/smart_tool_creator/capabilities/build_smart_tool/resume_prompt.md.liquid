@@ -1,0 +1,19 @@
+`smart-tool-creator build-smart-tool` started you again, to go on in this session with a new request.
+
+## The request
+
+{{ request }}
+{% if context != empty %}
+## Context from the caller
+
+Read every file, directory, repository, or other source named here before you act on the request.
+{% for entry in context %}
+- {{ entry }}
+{%- endfor %}
+{% endif %}
+{%- if moved %}
+## Where you work
+
+You now work in {{ directory }}. Write only inside it, apart from temporary files such as clones you read.
+{% endif %}
+As before, never stop to ask or wait for approval, keep the design in the tool's `docs/`, and follow the same constraints. Your final message is your report, in the same form, and it ends with the list of what was decided in this session that the tool's files do not hold.

@@ -37,7 +37,7 @@ A model-backed library function is `async def`: it awaits `result()` and cancels
 
 `resolve_intelligence(agent_provider)` returns a shipped implementation, one per agent provider, each installed through the extra of the same name:
 
-{% if agent_providers contains "copilot" %}- `copilot`: `CopilotIntelligence`, built on the [GitHub Copilot SDK](https://github.com/github/copilot-sdk) and signed in through the GitHub CLI.
+{% if agent_providers contains "copilot" %}- `copilot`: `CopilotIntelligence`, built on the [Microsoft Copilot SDK](https://github.com/microsoft/copilot-sdk) and signed in through the GitHub CLI.
 {% endif %}{% if agent_providers contains "amplifier-agent" %}- `amplifier-agent`: `AmplifierAgentIntelligence`, built on [Amplifier Agent](https://github.com/microsoft/amplifier-agent). The model is `<provider>/<model>`.
 {% endif %}{% if agent_providers contains "codex" %}- `codex`: `CodexIntelligence`, built on the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python) and run with the user's Codex sign-in and `~/.codex/config.toml`.
 {% endif %}{% if agent_providers contains "claude" %}- `claude`: `ClaudeIntelligence`, built on the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python) and run with the credentials Claude Code resolves, as [its docs](https://code.claude.com/docs/en/agent-sdk/quickstart) describe.

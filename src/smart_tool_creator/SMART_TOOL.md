@@ -1,12 +1,13 @@
 ---
 smart_tool_format: 1
 name: smart-tool-creator
-version: 0.6.1
+version: 0.7.0
 description: >
   Creates, validates, and evaluates smart tools that follow the Amplifier Smart Tool
-  Spec. Use when you want to package domain expertise as a smart tool, check that an
-  existing one conforms to the spec, or measure how well its smart capabilities work.
+  Spec. Use when you want to build a smart tool from domain expertise or extend one, check
+  that an existing one conforms to the spec, or measure how well its smart capabilities work.
 use_cases:
+  - Research, design, and build a smart tool from domain expertise, or extend one
   - Scaffold a new smart tool that is ready to push and conforms to the spec
   - Check an existing smart tool against the spec and its conformance kit
   - Build and run evaluations for a smart tool's model-backed capabilities
@@ -22,12 +23,14 @@ requires:
     install: https://docs.astral.sh/uv/
   - name: git
     purpose: >
-      init creates the new tool's repository and clones its references.
+      Installs the tool from its repository. init, which the agent of build-smart-tool runs,
+      clones the new tool's references and makes its first commit, with user.name and
+      user.email set.
     install: https://git-scm.com/
   - name: prek
     purpose: >
-      Runs the lint and format checks of the tool being extended by add-smart-capability.
-      Without it that check is skipped.
+      The agent of build-smart-tool runs the built tool's lint and format checks with it.
+      Without it those checks are skipped.
     optional: true
     install: https://github.com/j178/prek
   - name: pnpm
@@ -91,6 +94,24 @@ Not for:
 - Making a smart tool discoverable inside a host like Copilot or Claude Code; the catalog's
   skill does that.
 
+## From expertise to a built tool
+
+There are two ways. A caller with a coding agent builds the tool itself, following the skill
+each `*-skill` command prints:
+
+1. `researching-a-domain-skill`
+2. `designing-a-smart-tool-skill`
+3. `init`, for a new Python tool
+4. `building-capabilities-skill`, for each capability. Build each in a sub-agent when the host
+   has them, and the capabilities that do not depend on each other at the same time.
+5. `review-smart-tool`
+
+A caller without a coding agent, or one that wants it done in one call, runs
+`build-smart-tool`: one agent has the same skills, for a new tool, one built in place in a
+directory of existing files, or to extend one. A build takes much longer than a review and can
+be detached; `read-build-activity`, `steer-build`, `cancel-build`, `list-builds`, and
+`read-build` follow it. Each command's `--help` says how to call it.
+
 ## Before writing code
 
 Every capability has its own skill. Read `smart-tool-creator <command> --help` before calling
@@ -137,7 +158,7 @@ Runs on Linux, macOS, and Windows.
 
 Deterministic capabilities run with no provider configured. 
 Model-backed capabilities go through GitHub Copilot, Amplifier Agent, Codex, or Claude. 
-A model-backed capability with nothing configured  fails immediately.
+A model-backed capability with nothing configured fails immediately.
 
 ## Output and failure contract
 

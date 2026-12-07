@@ -9,6 +9,7 @@ We support {{ agent_provider_links }}.{% else %}.{% endif %}
 
 Prerequisites:
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- [Git](https://git-scm.com/), for uv to fetch the tool from its repository.
 {%- if agent_providers.size > 1 %}
 - For the model-backed capabilities, one of:
 {%- elsif agent_providers.size == 1 %}

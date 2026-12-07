@@ -37,10 +37,10 @@ MCP_APP_DEPENDENCIES = ["fastapi>=0.100.0,<1.0.0", "mcp>=2.1.0,<3.0.0", "uvicorn
 AGENT_PROVIDER_SDKS: dict[AgentProvider, AgentProviderSdk] = {
     "copilot": AgentProviderSdk(
         title="GitHub Copilot",
-        link="[GitHub Copilot SDK](https://github.com/github/copilot-sdk)",
+        link="the [Microsoft Copilot SDK](https://github.com/microsoft/copilot-sdk)",
         module="copilot",
-        requirement="github-copilot-sdk>=1.0.13,<2.0.0",
-        repository="https://github.com/github/copilot-sdk",
+        requirement="microsoft-copilot-sdk>=2.0.3,<3.0.0",
+        repository="https://github.com/microsoft/copilot-sdk",
     ),
     "amplifier-agent": AgentProviderSdk(
         title="Amplifier Agent",
@@ -116,20 +116,56 @@ def init(
         sources.append(TEMPLATES_ROOT / language / "mcp-app")
     variables = _variables(name, description, chosen, references, skill, repository, placeholder, mcp_app)
 
-    files = sorted(file for source in sources for file in _render(source, root, variables))
-    _git(
-        ["init", "--initial-branch=main"],
-        root,
-        "Could not create the git repository",
-        "Check that git can write here.",
-    )
-    if not placeholder:
+    existing = (root / ".git").exists()
+    root.mkdir(parents=True, exist_ok=True)
+    if not existing:
+        _git(
+            ["init", "--initial-branch=main"],
+            root,
+            "Could not create the git repository",
+            "Check that git can write here.",
+        )
+    if not placeholder and not _origin(root):
         _git(
             ["remote", "add", "origin", repository],
             root,
             f"Could not add {repository} as the remote",
             "Check the URL.",
         )
+    # What the directory held before init wrote anything stays out of the scaffold commit.
+    before = _uncommitted(root)
+    rendered = [_render(source, root, variables) for source in sources]
+    files = sorted(file for written, _ in rendered for file in written)
+    not_written = sorted(file for _, kept in rendered for file in kept)
+    try:
+        _finish(name, root, files, references, mcp_app, before)
+    except SmartToolCreatorError as error:
+        if not not_written:
+            raise
+        raise SmartToolCreatorError(
+            code=error.code,
+            message=f"{error.message} {root} already held these files, which init left as they were; any of them "
+            f"may be the cause: {', '.join(str(file) for file in not_written)}.",
+            remedy=error.remedy,
+        ) from error
+    output_message = ENVIRONMENT.render(
+        OUTPUT_MESSAGE_PATH.read_text(encoding="utf-8"),
+        root=str(root),
+        files=[str(file) for file in files],
+        not_written=[str(file) for file in not_written],
+        existing=existing,
+        origin=_origin(root),
+        branch=_git(["branch", "--show-current"], root, "Could not read the branch", "").strip(),
+        language=language,
+        **variables,
+    ).rstrip()
+    return Scaffold(
+        root=root, files=files, not_written=not_written, references=references, output_message=output_message
+    )
+
+
+def _finish(name: str, root: Path, files: list[Path], references: list[str], mcp_app: bool, before: set[str]) -> None:
+    """Sync, settle, and build the rendered tool, clone its references, and commit what init made."""
     _run(
         ["uv", "sync", "--all-extras"],
         root,
@@ -137,14 +173,17 @@ def init(
         "Check that uv can reach the package index.",
     )
     # Whether an import fits on one line depends on the package name, so the rendered code is settled by the
-    # same fixers its hooks run; otherwise the first `prek run` would rewrite a fresh tool.
-    for fixer in (["check", "--fix", "--quiet"], ["format", "--quiet"]):
-        _run(
-            ["uv", "run", "ruff", *fixer, "--force-exclude", "--config", "pyproject.toml"],
-            root,
-            "Could not settle the new tool's code style with ruff",
-            "",
-        )
+    # same fixers its hooks run; otherwise the first `prek run` would rewrite a fresh tool. Only the rendered files,
+    # so Python already in the directory is left as it was.
+    rendered_python = [str(file) for file in files if file.suffix == ".py"]
+    if rendered_python:
+        for fixer in (["check", "--fix", "--quiet"], ["format", "--quiet"]):
+            _run(
+                ["uv", "run", "ruff", *fixer, "--force-exclude", "--config", "pyproject.toml", *rendered_python],
+                root,
+                "Could not settle the new tool's code style with ruff",
+                "",
+            )
     if mcp_app:
         # Every step of the script, not only the builds: its lint and format settle the rendered app files the
         # way the ruff fixers settle the Python, and the built view must be in the first commit.
@@ -162,26 +201,31 @@ def init(
             f"Could not clone the reference {reference}",
             "Check the network.",
         )
+    made = "\0".join(sorted(_uncommitted(root) - before))
+    if not made:
+        return
+    # Naming the paths commits only them, so changes the repository already had staged stay staged and uncommitted.
     _git(
-        ["add", "-A"],
+        ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"],
         root,
         "Could not stage the new tool",
         "Check that no other process holds git's index lock.",
+        stdin=made,
     )
     _git(
-        ["commit", "-m", f"Scaffold {name} with smart-tool-creator"],
+        [
+            "--literal-pathspecs",
+            "commit",
+            "-m",
+            f"Scaffold {name} with smart-tool-creator",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ],
         root,
         "Could not commit the new tool",
         "Check that git has a user.name and user.email.",
+        stdin=made,
     )
-    output_message = ENVIRONMENT.render(
-        OUTPUT_MESSAGE_PATH.read_text(encoding="utf-8"),
-        root=str(root),
-        files=[str(file) for file in files],
-        language=language,
-        **variables,
-    ).rstrip()
-    return Scaffold(root=root, files=files, references=references, output_message=output_message)
 
 
 def reference_repositories(agent_providers: list[AgentProvider], skill: bool, mcp_app: bool = False) -> list[str]:
@@ -243,19 +287,12 @@ def _preflight(
                 message=f"Named more than once: {', '.join(repeated)}.",
                 remedy="Name each agent provider once.",
             )
-    if root.exists():
-        if not root.is_dir():
-            raise SmartToolCreatorError(
-                code="directory-is-a-file",
-                message=f"{root} is a file.",
-                remedy="Choose a directory that does not exist or is empty.",
-            )
-        if any(root.iterdir()):
-            raise SmartToolCreatorError(
-                code="directory-not-empty",
-                message=f"{root} is not empty.",
-                remedy="Choose a directory that does not exist or is empty.",
-            )
+    if root.exists() and not root.is_dir():
+        raise SmartToolCreatorError(
+            code="directory-is-a-file",
+            message=f"{root} is a file.",
+            remedy="Choose a directory, or a path that does not exist yet.",
+        )
     for executable, install in (("git", "https://git-scm.com/"), ("uv", "https://docs.astral.sh/uv/")):
         if shutil.which(executable) is None:
             raise SmartToolCreatorError(
@@ -392,16 +429,21 @@ def _docstring(text: str) -> str:
     return f'"""{escaped}"""'
 
 
-def _render(source: Path, root: Path, variables: dict[str, object]) -> list[Path]:
-    """Render one template tree into the new tool, returning the files written relative to its root.
+def _render(source: Path, root: Path, variables: dict[str, object]) -> tuple[list[Path], list[Path]]:
+    """Render one template tree into the new tool, returning the files written and the files already there.
 
-    A file ending in `.liquid` is rendered and loses the suffix; any other file is copied as it is, so files that
-    carry their own `{{ }}` syntax, or are not text, pass through untouched.
+    Both are relative to the root. A file already there is left as it is. A file ending in `.liquid` is rendered and
+    loses the suffix; any other file is copied as it is, so files that carry their own `{{ }}` syntax, or are not
+    text, pass through untouched.
     """
     written: list[Path] = []
+    not_written: list[Path] = []
     for template in sorted(path for path in source.rglob("*") if path.is_file()):
         relative = _destination(template.relative_to(source), variables)
         destination = root / relative
+        if destination.exists(follow_symlinks=False):
+            not_written.append(relative)
+            continue
         destination.parent.mkdir(parents=True, exist_ok=True)
         if template.name.endswith(TEMPLATE_SUFFIX):
             with destination.open("w", encoding="utf-8", newline="\n") as handle:
@@ -409,7 +451,7 @@ def _render(source: Path, root: Path, variables: dict[str, object]) -> list[Path
         else:
             destination.write_bytes(template.read_bytes())
         written.append(relative)
-    return written
+    return written, not_written
 
 
 def _destination(relative: Path, variables: dict[str, object]) -> Path:
@@ -419,20 +461,40 @@ def _destination(relative: Path, variables: dict[str, object]) -> Path:
     return Path(*segments)
 
 
-def _git(arguments: list[str], root: Path, failure: str, remedy: str) -> None:
-    _run(["git", *arguments], root, failure, remedy)
+def _origin(root: Path) -> str:
+    """The URL of the repository's `origin` remote, or nothing when it has none."""
+    completed = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True)
+    return completed.stdout.strip() if completed.returncode == 0 else ""
 
 
-def _run(command: list[str], root: Path, failure: str, remedy: str) -> None:
-    completed = subprocess.run(command, cwd=root, capture_output=True, text=True, env=_clean_environment())
+def _uncommitted(root: Path) -> set[str]:
+    """The files git would commit from the root that its last commit does not hold as they are: new or modified."""
+    listed = _git(
+        ["ls-files", "-z", "--others", "--modified", "--exclude-standard"],
+        root,
+        "Could not list the files in the directory",
+        "Check that git can read it.",
+    )
+    return {path for path in listed.split("\0") if path}
+
+
+def _git(arguments: list[str], root: Path, failure: str, remedy: str, stdin: str | None = None) -> str:
+    return _run(["git", *arguments], root, failure, remedy, stdin)
+
+
+def _run(command: list[str], root: Path, failure: str, remedy: str, stdin: str | None = None) -> str:
+    """Run one step of init in the root and return what it printed."""
+    completed = subprocess.run(command, cwd=root, input=stdin, capture_output=True, text=True, env=_clean_environment())
     if completed.returncode != 0:
-        # Every one of these runs after the templates are rendered, so the root is always half-built by now
-        # and the next init would refuse it for being non-empty. Say so once, here, rather than per message.
+        # Any of these can fail after files are written, and the next init would leave those files as they are
+        # rather than write them again. Say so once, here, rather than per message.
         raise SmartToolCreatorError(
             code="init-step-failed",
             message=f"{failure}: {completed.stderr.strip() or completed.stdout.strip()}",
-            remedy=f"{remedy} The partial tool at {root} must be removed before init runs again.".lstrip(),
+            remedy=f"{remedy} Remove what init added to {root}, keeping what was there before, then run init "
+            "again.".lstrip(),
         )
+    return completed.stdout
 
 
 def _clean_environment() -> dict[str, str]:

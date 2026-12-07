@@ -29,6 +29,8 @@ From Python: `check_best_practices()` in `smart_tool_creator.lib`, async (`async
   `{{ default_review_reasoning_effort }}`, or none for a model that takes none.
 - `--max-parallel-reviews N`: how many reviewer runs go at once, 1 or more. Default:
   `{{ default_max_parallel_reviews }}`.
+- `--timeout SECONDS`: how long each reviewer may take; one that runs out of time fails like any
+  other reviewer. Default: no limit. Library: `timeout_seconds`.
 - `intelligence`: library only; an `Intelligence` to run through instead of `agent_provider`,
   for tests.
 
@@ -76,4 +78,4 @@ The message goes to stderr and the exit code is 1. Found before any reviewer run
 ones), or an agent provider that is not installed or signed in (the message names what to
 install or set; see Prerequisites in `smart-tool-creator --help`). A reviewer that fails fails
 the run once the others finish; run it again. A bad invocation, including
-`--max-parallel-reviews` below 1, exits 2.
+`--max-parallel-reviews` or `--timeout` below 1, exits 2.

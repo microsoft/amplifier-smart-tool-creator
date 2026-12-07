@@ -10,6 +10,7 @@ This tool takes expertise someone holds in a harness, a bundle, or a set of skil
   - The result conforms to the spec and passes the conformance kit before a line of domain code is written
   - A choice of language, intelligence layer, and optional surfaces is made at scaffold time
   - The tool could change language, add intelligence layers, add surfaces or capabilities after the fact.
+- The tool builds, or helps build smart tools - providing the tools and capabilities necessary to do that to a high level of quality.
 - Validating a smart tool against the spec is one command
   - The conformance kit runs as is, and critique against the spec's principles is a model-backed capability built on it: the kit's rules are settled first, and the critique covers only what a machine cannot decide
 - The smart capabilities of a smart tool can be evaluated in isolation
@@ -27,7 +28,7 @@ This tool takes expertise someone holds in a harness, a bundle, or a set of skil
 ## Principles
 
 - The library is the tool. The CLI and any other surface are thin wrappers over it.
-- The intelligence runs through the GitHub Copilot SDK, Amplifier Agent, the OpenAI Codex SDK, or the Claude Agent SDK. It is behind an interface so another implementation is a new module, not a rewrite.
+- The intelligence runs through the Microsoft Copilot SDK, Amplifier Agent, the OpenAI Codex SDK, or the Claude Agent SDK. It is behind an interface so another implementation is a new module, not a rewrite.
 - Deterministic paths run with no model provider configured.
 - The tool works on Windows, macOS, and Linux seamlessly.
 

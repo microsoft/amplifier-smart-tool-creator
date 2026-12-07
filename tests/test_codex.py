@@ -149,6 +149,8 @@ class FakeWorld:
         self.scripts = list(scripts)
         self.configs: list[CodexConfig | None] = []
         self.thread_options: list[dict[str, Any]] = []
+        # Each request to the runtime, with how many threads had started when it came.
+        self.requests: list[tuple[str, Any, int]] = []
         self.resumed: list[str] = []
         self.turns: list[tuple[Any, dict[str, Any]]] = []
         self.steers: list[str] = []
@@ -164,7 +166,14 @@ class FakeWorld:
         world = self
         world.configs.append(config)
 
+        class Client:
+            async def request(self, method: str, params: Any, response_model: type[Any]) -> Any:
+                world.requests.append((method, params, len(world.thread_options)))
+                return response_model()
+
         class Codex:
+            _client = Client()
+
             async def __aenter__(self) -> "Codex":
                 if world.start_failure is not None:
                     raise world.start_failure
@@ -245,13 +254,8 @@ async def test_a_run_in_a_workspace_gets_its_thread_options_and_its_notification
     )
     monkeypatch.setenv("PATH", "/usr/bin")
     work, skills = tmp_path / "work", tmp_path / "skills"
-    for skill, text in (
-        (skills / "reaching", "new"),
-        (work / ".agents/skills/reaching", "old"),
-        (work / ".agents/skills/other", "other"),
-    ):
-        skill.mkdir(parents=True)
-        (skill / "SKILL.md").write_text(text, encoding="utf-8")
+    work.mkdir()
+    skills.mkdir()
     image = tmp_path / "shot.png"
     image.write_bytes(b"\x89PNG")
     asked = request(
@@ -296,8 +300,8 @@ async def test_a_run_in_a_workspace_gets_its_thread_options_and_its_notification
     assert content == [TextInput("Do the work."), LocalImageInput(str(image))]
     assert (options["effort"], options["summary"].root.value) == (ReasoningEffort.max, "detailed")
     assert "output_schema" not in options
-    kept = {path.parent.name: path.read_text(encoding="utf-8") for path in work.glob(".agents/skills/*/SKILL.md")}
-    assert kept == {"reaching": "new", "other": "other"}
+    roots = [str(skills.resolve()), str((tmp_path / "missing").resolve())]
+    assert fake.requests == [("skills/extraRoots/set", {"extraRoots": roots}, 0)]
 
     kinds = "reasoning tool_call usage tool_result tool_call tool_result message terminal"
     assert [each.kind for each in events] == kinds.split()
@@ -308,6 +312,33 @@ async def test_a_run_in_a_workspace_gets_its_thread_options_and_its_notification
     assert (used.data["input_tokens"], used.data["fresh_input_tokens"], used.data["reasoning_tokens"]) == (10, 7, 1)
     assert (said.text, terminal.text, terminal.data["session_id"], fake.closed) == ("done", "done", THREAD, 1)
     assert await collect(run) == events
+
+
+async def test_skills_leave_the_workspace_as_it_was(world: Callable[..., FakeWorld], tmp_path: Path) -> None:
+    world(answers("done"), answers("done"))
+    skills = tmp_path / "skills"
+    (skills / "reaching").mkdir(parents=True)
+    (skills / "reaching" / "SKILL.md").write_text("new", encoding="utf-8")
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    kept = tmp_path / "work" / ".agents" / "skills"
+    (kept / "reaching").mkdir(parents=True)
+    (kept / "reaching" / "SKILL.md").write_text("old", encoding="utf-8")
+
+    for work in (fresh, tmp_path / "work"):
+        await (await CodexIntelligence().start(request(work, skill_directories=[skills]))).result()
+
+    assert list(fresh.iterdir()) == []
+    assert sorted(path.relative_to(kept) for path in kept.rglob("*")) == [Path("reaching"), Path("reaching/SKILL.md")]
+    assert (kept / "reaching" / "SKILL.md").read_text(encoding="utf-8") == "old"
+
+
+async def test_no_skill_directories_send_no_extra_roots(world: Callable[..., FakeWorld], tmp_path: Path) -> None:
+    fake = world(answers("done"))
+
+    await (await CodexIntelligence().start(request(tmp_path))).result()
+
+    assert fake.requests == []
 
 
 async def test_without_a_workspace_a_run_and_a_resume_each_work_in_a_temporary_folder_removed_after_the_result(

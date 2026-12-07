@@ -11,7 +11,7 @@ Every capability lives in `smart_tool_creator.lib`. The CLI and any other surfac
 
 ### `init`
 
-**Deterministic.** Scaffolds a new smart tool as a synced, committed git repository that passes the conformance kit before any domain code is written.
+**Deterministic.** Scaffolds a new smart tool as a synced, committed git repository that passes the conformance kit before any domain code is written, when every file was written.
 
 ```python
 def init(
@@ -28,21 +28,21 @@ def init(
 
 - `name`: Tool slug (lowercase alphanumeric and hyphens). Becomes the manifest name, CLI command, and package name.
 - `description`: Manifest description explaining what the tool is for and when to reach for it.
-- `directory`: Where to create the tool (defaults to `./<name>`). Must not exist, or must be empty.
+- `directory`: Where to create the tool (defaults to `./<name>`). Files already there are left as they are and kept out of the commit. An existing git repository keeps its history, branch, and remotes; `origin` is added only when it has none.
 - `language`: Project stack; can be changed later. Currently supports `uv-python` (a [uv](https://docs.astral.sh/uv/) project on Python 3.13 with `ruff`, `ty`, `pytest`, and `prek`).
 - `agent_providers`: Providers to wire into the new tool. Omit (`None`) to ship all four in canonical order, pass an empty list for a deterministic-only tool (no `intelligence/` package, extras, or provider prerequisites), or pass a subset (kept in canonical order; `codex` runs with full access in scaffolded tools).
 - `skill`: Also ships an [Agent Skill](https://agentskills.io/specification) at `skills/<name>/SKILL.md` so coding agents know how to drive the tool.
 - `repository`: The `https://` clone URL for the tool. Declared in `pyproject.toml`, added as the `origin` remote (nothing is pushed), and used across all install, update, and uninstall commands. When omitted, a `https://github.com/<owner>/<name>` placeholder is used with no remote, and `output_message` warns to replace it before publishing.
 - `mcp_app`: Also ships an MCP App, a view of the tool for a person, with its frontend in `app/`. Needs `pnpm` and Node 22 or newer. `smart-tool-creator init --help` says when to add one.
 
-Returns a `Scaffold` with the created root, written file paths, cloned reference repositories, and an `output_message` summarizing what was created and what to do next. Next steps start with `docs/00-vision.md` and `docs/01-library.md` because they frame everything implemented afterward; surfaces wrapping `init` should pass `output_message` on to the caller.
+Returns a `Scaffold` with the created root, written file paths, the paths it left as they were in `not_written`, cloned reference repositories, and an `output_message` summarizing what was created and what to do next. Next steps start with `docs/00-vision.md` and `docs/01-library.md` because they frame everything implemented afterward; surfaces wrapping `init` should pass `output_message` on to the caller.
 
 Behavior:
 
-- Leaves a working tool rather than a bare template: syncs the environment (`uv sync --all-extras` when providers are included), makes the first git commit, and verifies `<name> manifest` runs.
+- Leaves a working tool rather than a bare template: syncs the environment (`uv sync --all-extras` when providers are included), commits what it made, and verifies `<name> manifest` runs.
 - Mirrors this repository's shape: manifest and descriptor, library with a thin CLI, docs, `AGENTS.md`, and an `Intelligence` interface when at least one provider is selected.
 - Clones shallow, gitignored reference repositories (the spec and the SDKs the chosen options use) into `reference/` so agents developing the tool read them rather than recall them. `setup-for-dev.py` restores any missing clones.
-- Raises `SmartToolCreatorError` on an invalid argument, a non-empty `directory`, a missing prerequisite, a failed clone, or a failed app build.
+- Raises `SmartToolCreatorError` on an invalid argument, a `directory` that is a file, a missing prerequisite, a failed clone, or a failed app build. A failure after files are written names the files left as they were.
 
 ### `check_conformance`
 
@@ -77,6 +77,7 @@ async def check_spec_adherence(
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout_seconds: int | None = None,
     intelligence: Intelligence | None = None,
 ) -> SpecAdherenceReport: ...
 ```
@@ -85,14 +86,15 @@ async def check_spec_adherence(
 - `checks`: Specific check ids from `spec_checks()` to review, or `None` for the full checklist.
 - `agent_provider`, `model`, `reasoning_effort`, `intelligence`: Provider and model settings; see [Agent Providers and Defaults](#agent-providers-and-defaults) (uses `DEFAULT_REVIEW_MODELS` and `DEFAULT_REVIEW_REASONING_EFFORT`).
 - `max_parallel_reviews`: How many reviewer runs go at once (`4` by default); the rest wait their turn.
+- `timeout_seconds`: How long each reviewer may take. `None` for no limit.
 
 Returns a `SpecAdherenceReport` holding one finding per reviewed check in checklist order, status counts, deviating check ids, and a formatted `output_message`. Each finding carries the check's `title` and `why`, its `status` (adheres, deviates, does not apply, or unclear), a one-sentence plain `summary`, a `suggestion` when it deviates, the spec sentences it quotes, and `path:line` or URL evidence. The `output_message` lists the required fixes in plain words for a calling agent to present to a person, and leaves the spec sentences to the findings.
 
 Behavior:
 
 - Each reviewer run is one agent in the tool's root, told to change nothing there. It gets a scratch directory of its own outside the tool for clones and downloads, removed when the run ends, and may read the web.
-- Every reviewer runs to its end before a failed one is raised. A check its reviewer did not answer is `unclear`.
-- Raises `SmartToolCreatorError` if `smart-tool.json` is missing, a check id is unknown (naming the valid ones), `max_parallel_reviews` is below 1, intelligence preflight fails, or a reviewer fails. All but the last are raised before any reviewer runs.
+- Every reviewer runs to its end before a failed one is raised. A reviewer that runs out of time fails. A check its reviewer did not answer is `unclear`.
+- Raises `SmartToolCreatorError` if `smart-tool.json` is missing, a check id is unknown (naming the valid ones), `max_parallel_reviews` or `timeout_seconds` is below 1, intelligence preflight fails, or a reviewer fails. All but the last are raised before any reviewer runs.
 
 #### `spec_checks`
 
@@ -130,6 +132,7 @@ async def check_best_practices(
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout_seconds: int | None = None,
     intelligence: Intelligence | None = None,
 ) -> BestPracticesReport: ...
 ```
@@ -175,6 +178,7 @@ async def review_smart_tool(
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout_seconds: int | None = None,
     intelligence: Intelligence | None = None,
     previous: SmartToolReview | None = None,
 ) -> SmartToolReview: ...
@@ -197,35 +201,124 @@ Behavior:
 - A re-review runs the kit when `previous` failed it, otherwise the spec adherence checks it found deviating or unclear, and never the best practices. Each reviewer is given the earlier review and its `commit` to see the changes since, committed or in the working tree. Only a problem still there, or a new one those changes brought in, deviates. A problem already there that the earlier review did not report goes in the finding's `also_seen`, which never fails the review; each finding also carries its `earlier_status`. The message lists what is fixed and keeps "Also seen" apart. When only the kit ran and passes now, the next step is a full review.
 - Raises `SmartToolCreatorError` before anything runs when `previous` is of another tool, comes with `tiers` or `checks`, or leaves nothing to re-review.
 
-### `add_smart_capability`
+### `researching_a_domain_skill`
 
-**Model-backed.** Runs an agent inside an existing smart tool repository to add one model-backed capability (library code, CLI wrapper, tests, and docs), then validates the result against the tool's own checks.
+**Deterministic.** Returns the skill for finding what should shape a smart tool before it is designed: past sessions where the work was done, the skills or harness that hold the expertise, other tools that do part of the work, and what the caller names.
 
 ```python
-async def add_smart_capability(
+def researching_a_domain_skill() -> str: ...
+```
+
+### `designing_a_smart_tool_skill`
+
+**Deterministic.** Returns the skill for designing a smart tool from the findings and the reference smart tools: what it is for, its language, its capabilities and which are model-backed, what their agents are given, the `init` options for a tool `init` scaffolds, and the questions that would change the design.
+
+```python
+def designing_a_smart_tool_skill() -> str: ...
+```
+
+### `building_capabilities_skill`
+
+**Deterministic.** Returns the skill for building one capability, deterministic or model-backed, in a smart tool in any language: its definition of done, the ways a model-backed capability can reach a model, how to pick models, and the checks to verify it with.
+
+```python
+def building_capabilities_skill() -> str: ...
+```
+
+Each returns `skill("<name>-skill")`: the Agent Skill at `skills/<name>/SKILL.md` in the package, without its frontmatter. It is not rendered as Liquid, so an agent given the file itself reads the same text.
+
+### `build_smart_tool`
+
+**Model-backed.** Starts one agent that builds a new smart tool, or extends one, with the creator's skills (`researching-a-domain`, `designing-a-smart-tool`, `building-capabilities`) and its `init`, `check-conformance`, and `review-smart-tool` commands, and returns the run once the agent is starting.
+
+```python
+async def build_smart_tool(
     request: str,
     directory: Path | None = None,
     context: list[str] | None = None,
+    resume: str | None = None,
+    detach: bool = False,
+    timeout_seconds: int | None = None,
     agent_provider: AgentProvider | None = None,
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     intelligence: Intelligence | None = None,
-) -> AddedCapability: ...
+) -> BuildRun | DetachedBuildRun: ...
 ```
 
-- `request`: Brief describing one capability: what it does, who calls it, and what it takes in and returns.
-- `directory`: Target smart tool root (defaults to the current directory). Must contain `smart-tool.json` directly; parent directories are never searched so a workspace with several tools cannot be extended by accident.
-- `context`: Repeatable free-text hints, usually paths to notes, transcripts, or exemplars. Name paths rather than pasting contents so the agent can read them directly.
-- `agent_provider`, `model`, `reasoning_effort`, `intelligence`: Provider and model settings; see [Agent Providers and Defaults](#agent-providers-and-defaults) (uses `DEFAULT_INTELLIGENCE_MODELS` and `DEFAULT_INTELLIGENCE_REASONING_EFFORT`).
+- `request`: What the tool is for, or what to change in it.
+- `directory`: Empty or absent for a new tool, which is made there; holding other files, such as a repository of skills or notes, for a new tool built in place among them; or holding `smart-tool.json` at its root for a tool to extend. Defaults to the current directory, or the earlier build's with `resume`.
+- `context`: Open text that holds or names what the agent draws on: notes, findings, a design, files, directories, repositories, URLs, where past sessions are. The agent reaches only what it names or holds.
+- `resume`: An earlier build's `build_id`. A new build continues that build's session, with `request` and `context` as its next turn.
+- `detach`: Runs the build in a process of its own that outlives this one, and returns a `DetachedBuildRun` once its agent runs. It takes no `intelligence`.
+- `timeout_seconds`: How long the build may take; the agent is told to wrap up at 85% of it. `None` for no limit.
+- `agent_provider`, `model`, `reasoning_effort`, `intelligence`: Provider and model settings; see [Agent Providers and Defaults](#agent-providers-and-defaults) (uses `DEFAULT_INTELLIGENCE_MODELS` and `DEFAULT_INTELLIGENCE_REASONING_EFFORT`). With `resume`, the agent provider defaults to the earlier build's.
 
-Returns an `AddedCapability` containing the tool root, the agent's final summary (capability name, touched files, how to try it, and caveats), the verification check outcomes, the number of fix rounds run, and a formatted `output_message`.
+`BuildRun` has `build_id`, `build_directory`, `events()` (every `BuildEvent` from the start, then live ones until `finished` or `failed`), `steer(message)`, `cancel()`, and `result()`. Returns a `BuildResult` holding `build_id`, `status` (`done`, `cancelled`, `timed-out`, or `failed`), `directory`, `report` (the agent's final message, ending with what the session decided that the tool's files do not hold), `session_id`, `resumable` (whether the session can be continued on this machine), `next` (the command that continues it), and an `output_message` that also says when to continue the session and when to start a new build.
 
 Behavior:
 
-- After the agent finishes, runs `uv run pytest`, `prek run --all-files` (skipped if there is no `.pre-commit-config.yaml` or `prek` is not on `PATH`), and `check_conformance` (skipped if the kit cannot run).
-- While any check fails, runs up to `MAX_FIX_ROUNDS` (2) fix attempts, resuming the implementation session so the agent keeps what it just learned about the repository.
-- Returns checks that still fail after the fix rounds rather than raising, so the caller can decide what the partial work is worth. Leaves git untouched: nothing is committed and a clean working tree is not required.
-- Raises `SmartToolCreatorError` if `smart-tool.json` or `src/<package>/intelligence/interface.py` is missing, `request` is empty, `uv` is not on `PATH`, preflight fails, or the agent itself fails (which may leave partial edits in the working tree).
+- One agent, with no stages in code. It never stops to ask, writes only in `directory`, apart from temporary files such as clones it reads, and commits nothing but what `init` commits. Its PATH starts with a `smart-tool-creator` command that runs this installation's CLI, and its skill directories hold the three skills and the creator's own skill.
+- Each build keeps its files in `<per-user state directory>/smart-tool-creator/builds/<build_id>/`: `build.json` (the `BuildRecord`, kept current), `events.jsonl` (one event per line, numbered from 1), `session/` (the agent's session), `steer/` (steering messages, as JSON files holding `message`, which the running build delivers and removes), `cancel` (an empty file that cancels the running build), `report.md`, and, for a detached build, `process.log` (what its process printed). `steer_build` and `cancel_build` write `steer/` and `cancel` from any process.
+- `resume` copies the earlier build's `session/` into the new build. A session continues only on the agent provider that made it.
+- `result()` returns for every ending of a started agent, and raises the `SmartToolCreatorError` when the agent could not start.
+- A build whose agent ends with no `smart-tool.json` at the root of `directory` ends `failed`, its report saying so ahead of the agent's.
+- A build that is not detached runs in the event loop that started it and ends with that loop, so start it and await `result()` in one coroutine, such as one `asyncio.run`. A detached build runs in its own process.
+- A detached build starts in two hops: a first process starts the build's own process apart from the caller's session or process group (on Windows, its console and job) and exits, so the build descends from nothing the caller's process tree ends. Every failure before its agent runs is raised to the caller with its `code`, `message`, and `remedy`. A signal that ends its process cancels the build first, so its session can be continued. Its `DetachedBuildRun` follows the build's files, and its `output_message` names the commands that follow, steer, cancel, and read it. When the build's process is gone before the build ended, `result()` raises `build-crashed`, naming `process.log`.
+- Raises `SmartToolCreatorError` before any agent or build when `request` is empty, `uv` is not on `PATH`, `directory` is a file or cannot be made, preflight fails, or, with `resume`, the build is not there, is still running, kept no session, ran on another agent provider than the one asked for, or has a session this machine cannot continue.
+
+### `steer_build` and `cancel_build`
+
+**Deterministic.** Send a message to a running build's agent, or cancel the build, from any process. The process running the build acts within about a second; its `steered` event, or its `finished` event with status `cancelled`, shows when. A cancelled build's session can still be continued.
+
+```python
+def steer_build(build_id: str, message: str) -> None: ...
+def cancel_build(build_id: str) -> None: ...
+```
+
+Raise `SmartToolCreatorError` with `build-not-found`, `build-not-running` for a build that has ended, or `build-crashed` for one whose process is gone; the last two name the `--resume` command that continues it.
+
+### `read_build_activity`
+
+**Deterministic.** A build as it stands and what its agent has done, from any process.
+
+```python
+def read_build_activity(
+    build_id: str,
+    after_event: int | None = None,
+    before_event: int | None = None,
+    tail_events: int | None = None,
+    truncate: bool = True,
+) -> BuildActivity: ...
+```
+
+- `after_event`, `before_event`: Only events with a larger or smaller id. An `after_event` past the last event raises `event-not-found`; a negative selection raises `bad-event-selection`.
+- `tail_events`: Of those, only the last that many; 0 for none.
+- `truncate`: Each event in its short form (`brief` in `schemas.py`): without the agent's prompt or a tool's full arguments and result, and with other strings over 500 characters cut and marked with the line of `events.jsonl` that keeps them whole. A `finished` event's report is never cut. False for each event as `events.jsonl` keeps it.
+
+Returns a `BuildActivity` holding `build` (the `BuildRecord`), `state` (a status, or `crashed` when the record says running and its process is gone), `process_log` (a detached build's, or `None`), and `events`, without `usage` events.
+
+### `list_builds`
+
+**Deterministic.** Every build on this machine, newest first.
+
+```python
+def list_builds(directory: Path | None = None) -> BuildList: ...
+```
+
+- `directory`: Only the builds that worked in the tool in this directory.
+
+Returns a `BuildList` holding `builds`, each a `BuildSummary` (`build_id`, `state`, `request`, `directory`, `started_at`, `ended_at`, `agent_provider`, `model`, `resume`, `detached`, `resumable`, `has_report`), and `unreadable`, each build folder, or the builds directory, that cannot be read, with its `reason` and `remedy`. Every build is in the one builds directory, so no registry of tools is kept.
+
+### `read_build`
+
+**Deterministic.** One build as it stands.
+
+```python
+def read_build(build_id: str) -> BuildDetail: ...
+```
+
+Returns a `BuildDetail` holding `build`, `state`, `build_directory`, `report` (from `report.md`, `None` until the agent writes one), `process_log`, `resumable`, `next`, `resumes` (the build whose session it continues), and `resumed_by` (the builds that continue its session, oldest first).
 
 ### `list_intelligence_models`
 
@@ -257,13 +350,13 @@ def repository_url() -> str | None: ...
 - `skill_resources()` / `capability_skill_resources(capability)`: Package-relative paths listed under `<skill_resources>` (every listed file ships inside the package so paths resolve after installation). Raises `SmartToolCreatorError` on an unknown capability.
 - `version()`: Installed package version from distribution metadata.
 - `repository_url()`: Canonical source URL from `[project.urls]` `Repository`, or `None` if undeclared. Included in skills so callers that can run the tool without filesystem access can still reach the docs.
-- A single `CAPABILITIES` registry in `core/skill.py` drives both `skill()` and the CLI so they cannot drift apart. Each capability's Markdown skill file omits frontmatter, title, and deterministic/model-backed line because the renderer supplies them.
+- A single `CAPABILITIES` registry in `core/skill.py` drives both `skill()` and the CLI so they cannot drift apart. Each capability's Markdown skill file omits frontmatter, title, and deterministic/model-backed line because the renderer supplies them. An Agent Skill row's `skills/<name>/SKILL.md` keeps its frontmatter, which the renderer removes.
 
 ## Agent Providers and Defaults
 
 Model-backed capabilities support four shipped providers, each installed through an optional extra of the same name (`amplifier-smart-tool-creator[<provider>]` or `[all]`):
 
-- `copilot` (`CopilotIntelligence`): Built on the [GitHub Copilot SDK](https://github.com/github/copilot-sdk) and authenticated through the GitHub CLI (`gh`).
+- `copilot` (`CopilotIntelligence`): Built on the [Microsoft Copilot SDK](https://github.com/microsoft/copilot-sdk) and authenticated through the GitHub CLI (`gh`).
 - `amplifier-agent` (`AmplifierAgentIntelligence`): Built on [Amplifier Agent](https://github.com/microsoft/amplifier-agent). Expects `<provider>/<model>` names.
 - `codex` (`CodexIntelligence`): Built on the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python), using the user's Codex sign-in and `~/.codex/config.toml`.
 - `claude` (`ClaudeIntelligence`): Built on the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), using Claude Code settings and credentials (see [docs](https://code.claude.com/docs/en/agent-sdk/quickstart)).

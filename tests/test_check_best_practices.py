@@ -139,6 +139,7 @@ async def test_every_reviewer_run_or_only_those_holding_a_selected_check_is_revi
         assert request.workspace.path == tool.resolve()
         assert "do not create, change, or delete anything in the tool" in request.initial_message
         assert "the date you read it" in request.initial_message
+        assert request.timeout_seconds is None
         assert request.output_schema is not None
         assert request.output_schema["properties"]["findings"]["items"]["properties"]["status"]["enum"] == list(
             practices.STATUSES
@@ -168,13 +169,14 @@ async def test_every_reviewer_run_or_only_those_holding_a_selected_check_is_revi
 
     selected = Reviewers()
     report = await check_best_practices(
-        directory=tool, checks=["cross-platform", "current-models"], intelligence=selected
+        directory=tool, checks=["cross-platform", "current-models"], timeout_seconds=600, intelligence=selected
     )
 
     assert [_asked(request.initial_message) for request in selected.requests] == [
         ["current-models"],
         ["cross-platform"],
     ]
+    assert [request.timeout_seconds for request in selected.requests] == [600, 600]
     assert [finding.id for finding in report.findings] == ["current-models", "cross-platform"]
     assert report.output_message.endswith("Next: nothing to fix.")
 
@@ -227,7 +229,19 @@ def test_the_cli_prints_the_message_and_exits_zero_whatever_it_suggests(
 
     monkeypatch.setattr("smart_tool_creator.lib.check_best_practices", fake)
 
-    result = runner.invoke(app, ["check-best-practices", "--check", "current-models", "--max-parallel-reviews", "3"])
+    result = runner.invoke(
+        app, ["check-best-practices", "--check", "current-models", "--max-parallel-reviews", "3", "--timeout", "600"]
+    )
 
     assert (result.exit_code, result.stdout) == (0, f"{OUTPUT_MESSAGE}\n")
-    assert (received["checks"], received["max_parallel_reviews"]) == (["current-models"], 3)
+    assert (received["checks"], received["max_parallel_reviews"], received["timeout_seconds"]) == (
+        ["current-models"],
+        3,
+        600,
+    )
+
+
+def test_the_cli_refuses_a_time_limit_below_one_as_bad_usage() -> None:
+    result = runner.invoke(app, ["check-best-practices", "--timeout", "0"])
+
+    assert result.exit_code == 2

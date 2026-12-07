@@ -1,11 +1,14 @@
 """Command line entry point for the Smart Tool Creator."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine, Generator
+import contextlib
 import io
 import json
 from pathlib import Path
+import signal
 import sys
+from types import FrameType
 from typing import Annotated, Any
 
 from pydantic import ValidationError
@@ -29,6 +32,7 @@ from smart_tool_creator.schemas import (
     DEFAULT_REVIEW_REASONING_EFFORT,
     TIERS,
     AgentProvider,
+    BuildEvent,
     Language,
     ReasoningEffort,
     SmartToolCreatorError,
@@ -41,6 +45,11 @@ AGENT_PROVIDER_HELP = (
     "amplifier-agent (Amplifier Agent, with the model provider's credentials), codex (OpenAI Codex, with the "
     "Codex sign-in), or claude (Claude Agent SDK). The first installed, in that order, when omitted."
 )
+
+# Every signal that ends the process, so a build it runs is cancelled and its session stays whole.
+CANCELLING_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
+# Past this many characters, an event's text on stderr is cut; events.jsonl keeps it whole.
+EVENT_TEXT_LENGTH = 300
 
 
 def _reasoning_effort_help(verb: str, default: ReasoningEffort) -> str:
@@ -165,7 +174,11 @@ def init(
     description: Annotated[str, typer.Option("--description", help="What the tool is for and when to reach for it.")],
     directory: Annotated[
         Path | None,
-        typer.Option("--directory", help="Where to create it; the name under the current directory when omitted."),
+        typer.Option(
+            "--directory",
+            help="Where to create it; the name under the current directory when omitted. Files already there are "
+            "left as they are and not committed.",
+        ),
     ] = None,
     language: Annotated[Language, typer.Option("--language", help="The language the tool is written in.")] = (
         "uv-python"
@@ -276,6 +289,10 @@ def check_spec_adherence(
             "--max-parallel-reviews", min=1, help="How many reviewer runs go at once; the rest wait their turn."
         ),
     ] = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout: Annotated[
+        int | None,
+        typer.Option("--timeout", min=1, help="Seconds each reviewer may take. No limit when omitted."),
+    ] = None,
 ) -> None:
     """Review a smart tool against the parts of the spec the conformance kit cannot decide, and suggest fixes. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
     report = asyncio.run(
@@ -286,6 +303,7 @@ def check_spec_adherence(
             model=model,
             reasoning_effort=reasoning_effort,
             max_parallel_reviews=max_parallel_reviews,
+            timeout_seconds=timeout,
         )
     )
     typer.echo(report.output_message)
@@ -321,6 +339,10 @@ def check_best_practices(
             "--max-parallel-reviews", min=1, help="How many reviewer runs go at once; the rest wait their turn."
         ),
     ] = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout: Annotated[
+        int | None,
+        typer.Option("--timeout", min=1, help="Seconds each reviewer may take. No limit when omitted."),
+    ] = None,
 ) -> None:
     """Review a smart tool against practices beyond the spec, and suggest what its author may change; never a failure. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
     report = asyncio.run(
@@ -331,6 +353,7 @@ def check_best_practices(
             model=model,
             reasoning_effort=reasoning_effort,
             max_parallel_reviews=max_parallel_reviews,
+            timeout_seconds=timeout,
         )
     )
     typer.echo(report.output_message)
@@ -378,6 +401,10 @@ def review_smart_tool(
             help="How many reviewer runs of both tiers go at once; the rest wait their turn.",
         ),
     ] = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout: Annotated[
+        int | None,
+        typer.Option("--timeout", min=1, help="Seconds each reviewer may take. No limit when omitted."),
+    ] = None,
     previous_review: Annotated[
         Path | None,
         typer.Option(
@@ -397,6 +424,7 @@ def review_smart_tool(
             model=model,
             reasoning_effort=reasoning_effort,
             max_parallel_reviews=max_parallel_reviews,
+            timeout_seconds=timeout,
             previous=_previous_review(previous_review),
         )
     )
@@ -457,20 +485,50 @@ def _tiers(names: list[str] | None) -> list[Tier] | None:
 
 
 @app.command()
-def add_smart_capability(
+def build_smart_tool(
     request: Annotated[
-        str, typer.Argument(help="What the capability does, for whom, and what it takes in and gives back.")
+        str, typer.Argument(help="What the tool is for, or what to change in it, in the words of whoever wants it.")
     ],
     directory: Annotated[
-        Path | None, typer.Option("--directory", help="The smart tool to work in; the current directory when omitted.")
+        Path | None,
+        typer.Option(
+            "--directory",
+            help="An empty or new directory for a new tool, one holding other files to build a new tool among them, or "
+            "one holding a smart-tool.json to extend; the current directory when omitted, or the earlier build's with "
+            "--resume.",
+        ),
     ] = None,
     context: Annotated[
         list[str] | None,
-        typer.Option("--context", help="Repeatable; text, or paths the agent should read before it designs anything."),
+        typer.Option(
+            "--context",
+            help="Repeatable; text that holds or names what the agent should draw on: notes, a design, files, "
+            "directories, repositories, URLs, where past sessions are.",
+        ),
+    ] = None,
+    resume: Annotated[
+        str | None,
+        typer.Option("--resume", help="An earlier build's id; continues its session, in its directory."),
+    ] = None,
+    detach: Annotated[
+        bool,
+        typer.Option(
+            "--detach",
+            help="Run the build in a process of its own that outlives this one; print how to follow it and exit "
+            "once its agent runs.",
+        ),
+    ] = False,
+    timeout: Annotated[
+        int | None,
+        typer.Option(
+            "--timeout",
+            min=1,
+            help="Seconds the build may take; the agent is told to wrap up at 85%. No limit when omitted.",
+        ),
     ] = None,
     agent_provider: Annotated[
         AgentProvider | None,
-        typer.Option("--agent-provider", help=AGENT_PROVIDER_HELP),
+        typer.Option("--agent-provider", help=f"{AGENT_PROVIDER_HELP} With --resume, the earlier build's."),
     ] = None,
     model: Annotated[
         str | None,
@@ -481,20 +539,145 @@ def add_smart_capability(
         typer.Option("--reasoning-effort", help=_reasoning_effort_help("acts", DEFAULT_INTELLIGENCE_REASONING_EFFORT)),
     ] = None,
 ) -> None:
-    """Add one model-backed capability to an existing smart tool: library, CLI, tests, and docs, verified against the tool's own checks. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
-    added = asyncio.run(
-        lib.add_smart_capability(
-            request,
-            directory=directory,
-            context=context,
-            agent_provider=agent_provider,
-            model=model,
-            reasoning_effort=reasoning_effort,
+    """Build a new smart tool, or extend one, with one agent that has the creator's skills; continue it with --resume. Model-backed: runs through GitHub Copilot, Amplifier Agent, Codex, or Claude, whichever --agent-provider names."""
+    exit_code = asyncio.run(
+        _build(
+            lib.build_smart_tool(
+                request,
+                directory=directory,
+                context=context,
+                resume=resume,
+                detach=detach,
+                timeout_seconds=timeout,
+                agent_provider=agent_provider,
+                model=model,
+                reasoning_effort=reasoning_effort,
+            )
         )
     )
-    typer.echo(added.output_message)
-    if any(check.status == "failed" for check in added.checks):
-        raise typer.Exit(1)
+    if exit_code:
+        raise typer.Exit(exit_code)
+
+
+async def _build(starting: Coroutine[Any, Any, lib.BuildRun | lib.DetachedBuildRun]) -> int:
+    """Run a build to its end, its events on stderr as they come and its output message on stdout, and the exit code
+    its end calls for.
+
+    A detached build goes on in its own process, so only how to follow it is printed.
+    """
+    run = await starting
+    if isinstance(run, lib.DetachedBuildRun):
+        typer.echo(run.output_message)
+        return 0
+    with _cancelled_by_signals(run):
+        async for event in run.events():
+            _print_event(event)
+        result = await run.result()
+    typer.echo(result.output_message)
+    return 0 if result.status == "done" else 1
+
+
+def _print_event(event: BuildEvent) -> None:
+    if event.kind == "usage":
+        return
+    text = " ".join(event.text.split())
+    if len(text) > EVENT_TEXT_LENGTH:
+        text = f"{text[:EVENT_TEXT_LENGTH]}... [event {event.id} of events.jsonl has all of it]"
+    typer.echo(f"{event.id} {event.kind}: {text}".rstrip(), err=True)
+
+
+@contextlib.contextmanager
+def _cancelled_by_signals(run: lib.BuildRun) -> Generator[None]:
+    """Cancel the build on every signal that ends the process, so its session is drained and can be continued."""
+    loop = asyncio.get_running_loop()
+    cancelling: set[asyncio.Task[None]] = set()
+
+    def cancel() -> None:
+        task = asyncio.ensure_future(run.cancel())
+        cancelling.add(task)
+        task.add_done_callback(cancelling.discard)
+
+    def handler(signum: int, frame: FrameType | None) -> None:
+        loop.call_soon_threadsafe(cancel)
+
+    previous: dict[signal.Signals, Any] = {}
+    for name in CANCELLING_SIGNALS:
+        number = getattr(signal, name, None)
+        if isinstance(number, signal.Signals):
+            previous[number] = signal.signal(number, handler)
+    try:
+        yield
+    finally:
+        for number, original in previous.items():
+            signal.signal(number, original)
+
+
+@app.command()
+def steer_build(
+    build_id: Annotated[str, typer.Argument(help="The running build.")],
+    message: Annotated[str, typer.Argument(help="What to tell its agent.")],
+) -> None:
+    """Send a message to a running build's agent, from any process. Deterministic."""
+    lib.steer_build(build_id, message)
+
+
+@app.command()
+def cancel_build(build_id: Annotated[str, typer.Argument(help="The running build.")]) -> None:
+    """Cancel a running build, from any process; its session can still be continued. Deterministic."""
+    lib.cancel_build(build_id)
+
+
+@app.command()
+def read_build_activity(
+    build_id: Annotated[str, typer.Argument(help="The build, running or ended.")],
+    after_event: Annotated[
+        int | None, typer.Option("--after-event", help="Only events after this id, such as the last one read.")
+    ] = None,
+    before_event: Annotated[int | None, typer.Option("--before-event", help="Only events before this id.")] = None,
+    tail_events: Annotated[int | None, typer.Option("--tail-events", help="Of those, only the last this many.")] = None,
+    no_truncate: Annotated[
+        bool, typer.Option("--no-truncate", help="The events whole, as events.jsonl keeps them.")
+    ] = False,
+) -> None:
+    """Print a build's state and what its agent has done, as JSON. Deterministic."""
+    activity = lib.read_build_activity(
+        build_id, after_event=after_event, before_event=before_event, tail_events=tail_events, truncate=not no_truncate
+    )
+    typer.echo(activity.model_dump_json(indent=2))
+
+
+@app.command()
+def list_builds(
+    directory: Annotated[
+        Path | None, typer.Option("--directory", help="Only the builds of the tool in this directory.")
+    ] = None,
+) -> None:
+    """Print every build on this machine, newest first, and those that cannot be read, as JSON. Deterministic."""
+    typer.echo(lib.list_builds(directory=directory).model_dump_json(indent=2))
+
+
+@app.command()
+def read_build(build_id: Annotated[str, typer.Argument(help="The build, running or ended.")]) -> None:
+    """Print a build with its report and the command that continues it, as JSON. Deterministic."""
+    typer.echo(lib.read_build(build_id).model_dump_json(indent=2))
+
+
+@app.command()
+def researching_a_domain_skill() -> None:
+    """Print the skill for finding what should shape a smart tool. Deterministic."""
+    typer.echo(lib.researching_a_domain_skill())
+
+
+@app.command()
+def designing_a_smart_tool_skill() -> None:
+    """Print the skill for designing a smart tool from findings and the reference smart tools. Deterministic."""
+    typer.echo(lib.designing_a_smart_tool_skill())
+
+
+@app.command()
+def building_capabilities_skill() -> None:
+    """Print the skill for building one capability in a smart tool. Deterministic."""
+    typer.echo(lib.building_capabilities_skill())
 
 
 def main() -> int:

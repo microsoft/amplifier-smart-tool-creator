@@ -24,6 +24,7 @@ from openai_codex import (
     Sandbox,
     TextInput,
 )
+from openai_codex.generated.v2_all import SkillsExtraRootsSetResponse
 from openai_codex.models import Notification, UnknownNotification
 from openai_codex.types import (
     GetAccountResponse,
@@ -52,7 +53,6 @@ TELEMETRY_OFF = ("analytics.enabled=false", 'otel.metrics_exporter="none"', "fee
 DRAIN_SECONDS = 30
 # Without it the runtime leaves reasoning summaries out, and they are what `reasoning` events carry.
 SUMMARY = ReasoningSummary.model_validate("detailed")
-SKILLS_DIRECTORY = Path(".agents") / "skills"
 # The items that are a call to a tool, rather than words, reasoning, or the turn's own bookkeeping.
 TOOL_ITEMS = frozenset(
     {
@@ -199,7 +199,7 @@ class CodexRun:
     async def _open(self, codex: AsyncCodex) -> None:
         request = self._request
         cwd = self._directory.path
-        await asyncio.to_thread(copy_skills, request.skill_directories, cwd)
+        await add_skills(codex, request.skill_directories)
         config: dict[str, Any] = {
             "model_reasoning_summary": "detailed",
             # Otherwise a writable thread in an untrusted project records it as trusted in ~/.codex/config.toml.
@@ -436,18 +436,20 @@ def mcp_servers_config(servers: dict[str, McpServer]) -> dict[str, Any]:
     return config
 
 
-def copy_skills(skill_directories: list[Path], cwd: Path) -> None:
-    """Copy each skill into the project skills Codex finds under `cwd`.
+async def add_skills(codex: AsyncCodex, skill_directories: list[Path]) -> None:
+    """Hand the skill directories to this run's runtime, which reads the skills where they are.
 
-    Codex takes no skill directories, only the ones it finds itself. Existing copies are overwritten and nothing is
-    deleted, since other runs in the same workspace may be reading them.
+    Codex takes no skill directories on a thread, and these roots live only in this runtime, so nothing is written to
+    the workspace.
     """
-    for directory in skill_directories:
-        if not directory.is_dir():
-            continue
-        for skill in sorted(directory.iterdir()):
-            if (skill / "SKILL.md").is_file():
-                shutil.copytree(skill, cwd / SKILLS_DIRECTORY / skill.name, dirs_exist_ok=True)
+    if not skill_directories:
+        return
+    # The SDK wraps no call for this method, so it goes through the client its own calls use.
+    await codex._client.request(
+        "skills/extraRoots/set",
+        {"extraRoots": [str(directory.resolve()) for directory in skill_directories]},
+        response_model=SkillsExtraRootsSetResponse,
+    )
 
 
 def as_data(notification: Notification) -> dict[str, Any]:

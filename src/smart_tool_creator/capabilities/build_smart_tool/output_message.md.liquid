@@ -1,0 +1,23 @@
+{{ report }}
+
+Build {{ build_id }} {{ ending }}. The tool is in {{ directory }}.
+  what the agent did: smart-tool-creator read-build-activity {{ build_id }} --tail-events 20
+    (each event whole: {{ events }})
+  this build again, with its report: smart-tool-creator read-build {{ build_id }}
+  every build of this tool: smart-tool-creator list-builds --directory {{ quoted_directory }}
+
+Next:
+  try the command the report names, and review the tool's docs/00-vision.md and its design in docs/
+{%- if resumable %}
+  to continue this session, which keeps its conversation:
+    {{ next }}
+    when the change refers to that conversation: an assumption to correct, a question it listed, or
+    something to put back how it was{% if status != "done" %}, and to finish what this build did not{% endif %}
+{%- else %}
+  this session cannot be continued on this machine{% if session_id == nil %}: the build kept none{% endif %}
+{%- endif %}
+  to start a new build, which reads the tool and loses only the conversation:
+    {{ new_build }}
+    when the change does not depend on that conversation, another agent provider is wanted, the
+    session is not on this machine, or it has become long; put in --context what the tool's files
+    do not hold, which the report lists last
