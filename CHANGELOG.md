@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.1 (2026-12-07)
+
+### Changed
+
+- Updated `amplifier-agent` to 0.31.1, so `read_file` on the `amplifier-agent` provider shows images to the model.
+
 ## 0.7.0 (2026-12-07)
 
 ### Breaking
