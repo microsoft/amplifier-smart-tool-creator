@@ -1,0 +1,12 @@
+Build {{ build_id }} runs in process {{ pid }}, apart from this one, and works in {{ directory }}. Its files are in {{ build_directory }}.
+
+Follow it:
+  smart-tool-creator read-build-activity {{ build_id }} --tail-events 3
+    the state and the latest events; then --after-event <the last id read> for what came since
+  smart-tool-creator steer-build {{ build_id }} "<message>"
+    tell the agent something while it works
+  smart-tool-creator cancel-build {{ build_id }}
+    stop it; its session can still be continued
+  smart-tool-creator read-build {{ build_id }}
+    once it has ended: its report, and the command that continues it
+If it crashes, {{ process_log }} holds what its process printed.

@@ -17,7 +17,7 @@ from smart_tool_creator.capabilities.check_spec_adherence import capability as a
 from smart_tool_creator.capabilities.check_spec_adherence.checks import spec_checks
 from smart_tool_creator.capabilities.intelligence_models.intelligence_models import reasoning_effort_for
 from smart_tool_creator.capabilities.review.message import output_message
-from smart_tool_creator.capabilities.review.reviewers import parallel_limit, require_smart_tool
+from smart_tool_creator.capabilities.review.reviewers import parallel_limit, require_smart_tool, require_timeout
 from smart_tool_creator.core.skill import version
 from smart_tool_creator.intelligence.interface import Intelligence, select_intelligence
 from smart_tool_creator.schemas import (
@@ -62,6 +62,7 @@ async def review_smart_tool(
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout_seconds: int | None = None,
     intelligence: Intelligence | None = None,
     previous: SmartToolReview | None = None,
 ) -> SmartToolReview:
@@ -71,6 +72,7 @@ async def review_smart_tool(
     """
     root = (Path.cwd() if directory is None else directory).resolve()
     limit = parallel_limit(max_parallel_reviews)
+    require_timeout(timeout_seconds)
     selection = select(tiers, checks) if previous is None else select_rereview(previous, root, tiers, checks)
     # Every check that costs nothing runs before the kit is fetched or a provider is reached.
     if selection.kit:
@@ -84,8 +86,8 @@ async def review_smart_tool(
     intelligence, model, reasoning_effort = agent
 
     spec, practice = await asyncio.gather(
-        _spec_adherence(root, selection.spec, intelligence, model, reasoning_effort, limit, previous),
-        _best_practices(root, selection.practices, intelligence, model, reasoning_effort, limit),
+        _spec_adherence(root, selection.spec, intelligence, model, reasoning_effort, limit, timeout_seconds, previous),
+        _best_practices(root, selection.practices, intelligence, model, reasoning_effort, limit, timeout_seconds),
         return_exceptions=True,
     )
     failures: list[tuple[Tier, SmartToolCreatorError]] = []
@@ -222,11 +224,12 @@ async def _spec_adherence(
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    timeout_seconds: int | None,
     previous: SmartToolReview | None,
 ) -> SpecAdherenceReport | None:
     if not runs:
         return None
-    return await adherence.review(root, runs, intelligence, model, reasoning_effort, limit, previous)
+    return await adherence.review(root, runs, intelligence, model, reasoning_effort, limit, timeout_seconds, previous)
 
 
 async def _best_practices(
@@ -236,10 +239,11 @@ async def _best_practices(
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    timeout_seconds: int | None,
 ) -> BestPracticesReport | None:
     if not runs:
         return None
-    return await practices.review(root, runs, intelligence, model, reasoning_effort, limit)
+    return await practices.review(root, runs, intelligence, model, reasoning_effort, limit, timeout_seconds)
 
 
 def _tiers(tiers: list[Tier] | None) -> list[Tier]:

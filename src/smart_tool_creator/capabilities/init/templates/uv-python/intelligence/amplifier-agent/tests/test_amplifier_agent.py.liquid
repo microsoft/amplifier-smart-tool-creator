@@ -68,16 +68,21 @@ class FakeTurn:
         self.number = number
         self.cancelled = asyncio.Event()
         self.ended = False
+        self.parts: list[TextPart] = []
         self._queue: asyncio.Queue[Any] = asyncio.Queue()
         self._sequence = 0
 
     def push(self, *payloads: Any) -> None:
         for payload in payloads:
+            if isinstance(payload, OutputDelta):
+                self.parts.extend(part for part in payload.content if isinstance(part, TextPart))
             self._queue.put_nowait(payload)
 
     def finish(self, state: State = "success", text: str = "", error: AgentError | None = None) -> None:
-        content = [TextPart(text=text)] if text else None
-        self.push(TurnResult(state=state, content=content, error=error, usage=self.world.usage))
+        """Say the text, then end with a result holding every text part the turn streamed, as the runtime does."""
+        if text:
+            self.push(OutputDelta(content=[TextPart(text=text)]))
+        self.push(TurnResult(state=state, content=list(self.parts) or None, error=error, usage=self.world.usage))
 
     async def submit(self, arguments: dict[str, Any]) -> None:
         """Call the submit tool the way the runtime does, reporting its resolution as events."""
@@ -208,7 +213,7 @@ def temporary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def answers(*deltas: str) -> Script:
     async def script(turn: FakeTurn) -> None:
         turn.push(*(OutputDelta(content=[TextPart(text=delta)]) for delta in deltas))
-        turn.finish(text="".join(deltas))
+        turn.finish()
 
     return script
 
@@ -224,7 +229,7 @@ async def keeps_working(turn: FakeTurn) -> None:
     turn.push(OutputDelta(content=[TextPart(text="Working.")]))
     await turn.cancelled.wait()
     error = AgentError(code="turn_cancelled", category="cancelled", message="The caller cancelled the turn.", remedy="")
-    turn.finish("cancelled", "Working.", error)
+    turn.finish("cancelled", error=error)
 
 
 async def finishes_anyway(turn: FakeTurn) -> None:
@@ -275,7 +280,7 @@ async def test_a_run_in_a_workspace_gets_its_agent_options_and_its_sdk_events_be
             OutputDelta(content=[TextPart(text="Done")]),
             OutputDelta(content=[TextPart(text=".")]),
         )
-        turn.finish(text="Let me look.Done.")
+        turn.finish()
 
     fake = world(script)
     cost = {"USD": Decimal("0.0125")}
@@ -302,7 +307,7 @@ async def test_a_run_in_a_workspace_gets_its_agent_options_and_its_sdk_events_be
     events = await collect(run)
 
     assert (known_once_started, result.error, result.session_id) == (SESSION, None, SESSION)
-    assert result.text == "Let me look.Done."
+    assert result.text == "Done."
     [options] = fake.options
     expected = {
         "provider": "openai",
@@ -337,6 +342,28 @@ async def test_a_run_in_a_workspace_gets_its_agent_options_and_its_sdk_events_be
     assert terminal.data == result.model_dump(mode="json")
     assert all(each.time.tzinfo is not None for each in events)
     assert await collect(run) == events
+
+
+async def test_the_result_text_is_the_final_message_of_the_turn_without_the_messages_before_it(
+    world: Callable[..., FakeWorld],
+) -> None:
+    async def script(turn: FakeTurn) -> None:
+        call = ToolCall(call_id="1", name="bash", source="built-in", arguments={"command": "echo hi"})
+        turn.push(
+            OutputDelta(content=[TextPart(text="First")]),
+            OutputDelta(content=[TextPart(text=".")]),
+            ToolCallEvent(call=call),
+            ToolResultEvent(resolution=ToolResolution(call_id="1", outcome="completed", content="hi")),
+            OutputDelta(content=[TextPart(text="Final ")]),
+            OutputDelta(content=[TextPart(text="answer.")]),
+        )
+        turn.finish()
+
+    fake = world(script)
+
+    result = await (await AmplifierAgentIntelligence().start(request())).result()
+
+    assert (len(fake.turns[0].parts), result.text) == (4, "Final answer.")
 
 
 async def test_without_a_workspace_a_run_and_a_resume_each_work_in_a_temporary_folder_removed_after_the_result(

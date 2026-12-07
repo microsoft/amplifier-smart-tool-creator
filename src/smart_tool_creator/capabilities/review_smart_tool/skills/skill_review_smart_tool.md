@@ -61,6 +61,8 @@ From Python, pass `previous=` a `SmartToolReview`: the one an earlier call retur
   `{{ default_review_reasoning_effort }}`, or none for a model that takes none.
 - `--max-parallel-reviews N`: how many reviewer runs go at once, across both review tiers, 1 or
   more. Default: `{{ default_max_parallel_reviews }}`.
+- `--timeout SECONDS`: how long each reviewer may take; one that runs out of time fails like any
+  other reviewer. Default: no limit. Library: `timeout_seconds`.
 - `--previous-review PATH`: the saved JSON of an earlier review of the same tool; makes this a
   re-review. Not with `--tier` or `--check`.
 - `intelligence`: library only; an `Intelligence` to run through instead of `agent_provider`,
@@ -108,5 +110,5 @@ is not installed or signed in (the message names what to install or set; see Pre
 `--tier` or `--check` given with it, or a file that cannot be read or is not a review. When the
 earlier review leaves nothing to re-review, or another version saved it and this one cannot
 read it, run a full review instead. Later: the kit gave no verdict, or every selected review
-tier failed. A bad invocation, including an unknown `--tier` or `--max-parallel-reviews` below
-1, exits 2.
+tier failed. A bad invocation, including an unknown `--tier`, or `--max-parallel-reviews` or
+`--timeout` below 1, exits 2.

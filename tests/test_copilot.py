@@ -14,7 +14,15 @@ import pytest
 
 pytest.importorskip("copilot")
 
-from copilot import ModelCapabilities, ModelInfo, ModelLimits, ModelSupports, PermissionHandler, Tool, ToolInvocation
+from copilot import (
+    Model,
+    ModelCapabilities,
+    ModelCapabilitiesLimits,
+    ModelCapabilitiesSupports,
+    PermissionHandler,
+    Tool,
+    ToolInvocation,
+)
 from copilot.session_events import (
     AssistantMessageData,
     AssistantReasoningData,
@@ -40,10 +48,10 @@ SESSION = "fake-session"
 SCHEMA = {"type": "object", "properties": {"score": {"type": "integer", "maximum": 100}}, "required": ["score"]}
 
 
-def model_info(model_id: str, efforts: list[str] | None, vision: bool = True) -> ModelInfo:
-    supports = ModelSupports(vision=vision, reasoning_effort=efforts is not None)
-    capabilities = ModelCapabilities(supports=supports, limits=ModelLimits())
-    return ModelInfo(id=model_id, name=model_id, capabilities=capabilities, supported_reasoning_efforts=efforts)
+def model_info(model_id: str, efforts: list[str] | None, vision: bool = True) -> Model:
+    supports = ModelCapabilitiesSupports(vision=vision, reasoning_effort=efforts is not None)
+    capabilities = ModelCapabilities(supports=supports, limits=ModelCapabilitiesLimits())
+    return Model(id=model_id, name=model_id, capabilities=capabilities, supported_reasoning_efforts=efforts)
 
 
 MODELS = [model_info("gpt-6.1-sol", ["none", "low", "medium", "high", "xhigh", "max"]), model_info("auto", None, False)]
@@ -84,7 +92,7 @@ class FakeSession:
 
     def emit(self, *events: SessionEvent) -> None:
         for each in events:
-            asyncio.get_running_loop().call_soon(self.options["on_event"], each)
+            asyncio.get_running_loop().call_soon(self.options["events"]["on_event"], each)
 
     async def send(self, prompt: str, attachments: list[Any] | None = None, mode: str | None = None) -> str:
         self._world.sends.append((prompt, mode))
@@ -114,7 +122,7 @@ def submits(arguments: dict[str, Any] | None, text: str = "") -> Script:
 
     def script(session: FakeSession) -> None:
         if arguments is not None:
-            tool: Tool = session.options["tools"][0]
+            tool: Tool = session.options["tools"]["definitions"][0]
             assert tool.handler is not None
             tool.handler(ToolInvocation(tool_name=tool.name, arguments=arguments))
         session.emit(*([message(text)] if text else []), idle())
@@ -142,11 +150,14 @@ class FakeWorld:
         self.failure: Exception | None = None
         self.steer_failure: Exception | None = None
         self.environments: list[dict[str, str] | None] = []
+        self.runtime_directories: list[str | None] = []
         self.directories_existed: list[bool] = []
 
-    def client(self, working_directory: str | None, github_token: str, env: dict[str, str] | None) -> Any:
+    def client(self, mode: str, runtime: Any, github: dict[str, Any]) -> Any:
         world = self
-        self.environments.append(env)
+        assert (mode, github, runtime.path) == ("coding-agent", {"token": "token"}, None)
+        self.environments.append(runtime.env)
+        self.runtime_directories.append(runtime.working_directory)
 
         class Client:
             async def start(self) -> None:
@@ -157,7 +168,7 @@ class FakeWorld:
             async def stop(self) -> None:
                 world.stopped += 1
 
-            async def list_models(self) -> list[ModelInfo]:
+            async def list_models(self) -> list[Model]:
                 world.calls.append("list_models")
                 return MODELS
 
@@ -273,26 +284,29 @@ async def test_a_run_in_a_workspace_gets_its_session_options_and_its_sdk_events_
     [options] = fake.options
     expected = {
         "model": "gpt-6.1-sol",
-        "reasoning_effort": "max",
+        "inference": {"reasoning_effort": "max"},
         "working_directory": str(tmp_path.resolve()),
-        "on_permission_request": PermissionHandler.approve_all,
-        "skip_custom_instructions": True,
-        "enable_session_telemetry": False,
-        "skill_directories": [str(tmp_path / "skills")],
-        "mcp_servers": {
-            "notes": {
-                "type": "stdio",
-                "command": "notes",
-                "args": ["--stdio"],
-                "env": {"T": "x"},
-                "working_directory": str(tmp_path.resolve()),
-                "tools": ["*"],
-            },
-            "plain": {"type": "stdio", "command": "p", "args": [], "tools": ["*"]},
+        "permissions": {"on_request": PermissionHandler.approve_all},
+        "instructions": {"skip_custom_instructions": True},
+        "github": {"telemetry_enabled": False},
+        "skills": {"directories": [str(tmp_path / "skills")]},
+        "mcp": {
+            "servers": {
+                "notes": {
+                    "type": "stdio",
+                    "command": "notes",
+                    "args": ["--stdio"],
+                    "env": {"T": "x"},
+                    "working_directory": str(tmp_path.resolve()),
+                    "tools": ["*"],
+                },
+                "plain": {"type": "stdio", "command": "p", "args": [], "tools": ["*"]},
+            }
         },
     }
     assert {name: options.get(name) for name in expected} == expected
-    assert ("available_tools" in options, "tools" in options, "capi" in options) == (False, False, False)
+    assert ("tools" in options, "experiments" in options) == (False, False)
+    assert fake.runtime_directories == [str(tmp_path.resolve())]
     [environment] = fake.environments
     assert environment is not None
     assert (environment["PATH"], environment["TOOL_RUN_ID"]) == (f"{tmp_path / 'shim'}{os.pathsep}/usr/bin", "run-1")
@@ -331,10 +345,15 @@ async def test_without_a_workspace_a_run_and_a_resume_each_work_in_a_temporary_f
     assert (first.text, again.text, again.session_id, fake.resumed) == ("one", "two", SESSION, [SESSION])
     created, resumed = fake.options
     assert Path(created["working_directory"]).parent == Path(resumed["working_directory"]).parent == temporary.resolve()
-    assert (created["config_directory"], created["reasoning_effort"]) == (str(temporary.parent / "session"), "high")
+    assert fake.runtime_directories == [created["working_directory"], resumed["working_directory"]]
+    assert fake.environments == [None, None]
+    assert (created["config_directory"], created["inference"]) == (
+        str(temporary.parent / "session"),
+        {"reasoning_effort": "high"},
+    )
     assert (resumed["config_directory"], resumed["model"]) == (str(temporary.parent / "again"), "auto")
-    assert "reasoning_effort" not in resumed
-    assert resumed["mcp_servers"] == {"notes": {"type": "stdio", "command": "notes", "args": [], "tools": ["*"]}}
+    assert "inference" not in resumed
+    assert resumed["mcp"] == {"servers": {"notes": {"type": "stdio", "command": "notes", "args": [], "tools": ["*"]}}}
     assert fake.calls == ["start", "list_models", "create_session", "start", "list_models", "resume_session"]
     assert fake.directories_existed == [True, True]
     assert list(temporary.iterdir()) == []
@@ -352,12 +371,12 @@ async def test_a_copilot_fusion_tier_runs_on_auto_with_its_tier_and_feature_flag
     ).result()
 
     [created] = fake.options
-    assert (created["model"], created["capi"], created["feature_flags"]) == (
+    assert (created["model"], created["github"]["capi"], created["experiments"]) == (
         "auto",
         {"auto_tier": "hydrafusion-max"},
-        {"DYNAMIC_AUTO_TIERS": True, "HYDRAFUSION_PLAN_V2": True},
+        {"flags": {"DYNAMIC_AUTO_TIERS": True, "HYDRAFUSION_PLAN_V2": True}},
     )
-    assert "reasoning_effort" not in created
+    assert "inference" not in created
     assert (fake.calls, result.error) == (["start", "list_models", "create_session"], None)
 
 
@@ -496,7 +515,7 @@ async def test_an_output_schema_adds_a_terminal_submit_tool_and_an_invalid_submi
     result = await (await CopilotIntelligence().start(request(images=[image], output_schema=SCHEMA))).result()
 
     assert (result.output, result.text, result.error) == ({"score": 90}, "Graded.", None)
-    [tool] = fake.options[0]["tools"]
+    [tool] = fake.options[0]["tools"]["definitions"]
     assert (tool.name, tool.parameters, tool.is_terminal, tool.skip_permission) == ("submit", SCHEMA, True, True)
     assert "does not match the schema" in fake.sends[1][0]
     assert fake.attachments == [[{"type": "file", "path": str(image), "displayName": "shot.png"}], None]

@@ -15,6 +15,6 @@ JSON with:
 - `models`: one entry per model, with `agent_provider`, `id` (pass it as `--model`), `label`,
   `reasoning_efforts` (pass one as `--reasoning-effort`), and `vision` (whether it can be
   shown images). Empty when no agent provider is installed.
-- `default`: the `agent_provider`, `model`, and `reasoning_effort` that `add-smart-capability`
+- `default`: the `agent_provider`, `model`, and `reasoning_effort` that `build-smart-tool`
   runs with when given none. The reviews (`check-spec-adherence`, `check-best-practices`,
   `review-smart-tool`) have default models of their own, named in their `--help`.

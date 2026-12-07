@@ -63,4 +63,4 @@ tool, cannot pass it:
   it is allowed to do there.
 - Spec: https://github.com/microsoft/amplifier-smart-tools/blob/main/spec/invocation.md#passing-context-in
 - Spec: https://github.com/microsoft/amplifier-smart-tools/blob/main/spec/structure.md#the-cli
-- Worked example, context as text: https://github.com/microsoft/amplifier-smart-tool-creator/blob/main/src/smart_tool_creator/capabilities/add_smart_capability/skills/skill_add_smart_capability.md
+- Worked example, context as text: https://github.com/microsoft/amplifier-smart-tool-creator/blob/main/src/smart_tool_creator/capabilities/build_smart_tool/skills/skill_build_smart_tool.md

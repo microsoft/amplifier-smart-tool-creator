@@ -1,6 +1,7 @@
 """Drives the reviewers with a fake intelligence, so no provider is needed."""
 
 import asyncio
+import contextlib
 from pathlib import Path
 import re
 
@@ -204,17 +205,20 @@ def test_a_repeated_order_and_anything_but_flat_check_files_are_refused(tmp_path
     assert (nested.value.code, "group" in nested.value.message) == ("checklist-not-flat", True)
 
 
-async def test_an_unknown_check_or_no_room_for_a_reviewer_is_refused_before_anything_runs(tool: Path) -> None:
+async def test_an_unknown_check_or_no_room_or_time_for_a_reviewer_is_refused_before_anything_runs(tool: Path) -> None:
     fake = Reviewers()
 
     with pytest.raises(SmartToolCreatorError) as unknown:
         await check_spec_adherence(directory=tool, checks=["library-first", "nope"], intelligence=fake)
     with pytest.raises(SmartToolCreatorError) as no_room:
         await check_spec_adherence(directory=tool, max_parallel_reviews=0, intelligence=fake)
+    with pytest.raises(SmartToolCreatorError) as no_time:
+        await check_spec_adherence(directory=tool, timeout_seconds=0, intelligence=fake)
 
     assert (unknown.value.code, "nope" in unknown.value.message) == ("unknown-check", True)
     assert "library-first" in unknown.value.remedy
     assert no_room.value.code == "max-parallel-reviews-invalid"
+    assert (no_time.value.code, "1 second or more" in no_time.value.remedy) == ("invalid-timeout", True)
     assert fake.requests == []
     assert fake.preflights == 0
 
@@ -234,6 +238,7 @@ async def test_every_reviewer_run_or_only_those_holding_a_selected_check_is_revi
         assert "do not create, change, or delete anything in the tool" in request.initial_message
         assert str(tool.resolve()) in request.initial_message
         assert request.output_schema is not None
+        assert request.timeout_seconds is None
         for check in spec_checks():
             if f"### {check.id}\n" in request.initial_message:
                 assert check.spec[0].sentence in request.initial_message
@@ -270,10 +275,12 @@ async def test_every_reviewer_run_or_only_those_holding_a_selected_check_is_revi
         directory=tool,
         checks=["says-what-it-is-for", "library-first", "capability-help"],
         model="hydrafusion",
+        timeout_seconds=600,
         intelligence=selected,
     )
 
     assert [(request.model, request.reasoning_effort) for request in selected.requests] == [("hydrafusion", None)] * 2
+    assert [request.timeout_seconds for request in selected.requests] == [600, 600]
     assert [_asked(request.initial_message) for request in selected.requests] == [
         ["library-first"],
         ["capability-help", "says-what-it-is-for"],
@@ -302,8 +309,8 @@ async def test_tiers_reviewed_together_share_one_limit(tool: Path) -> None:
     runs = adherence.preflight(tool, None, fake)
 
     first, second = await asyncio.gather(
-        adherence.review(tool, runs, fake, "some-model", None, limit),
-        adherence.review(tool, runs, fake, "some-model", None, limit),
+        adherence.review(tool, runs, fake, "some-model", None, limit, None),
+        adherence.review(tool, runs, fake, "some-model", None, limit, None),
     )
 
     assert concurrency.most == 3
@@ -359,7 +366,7 @@ async def test_a_failing_reviewer_is_reported_after_every_other_reviewer_finishe
         scratches.append(_scratch(run.request.initial_message))
         if "### library-first\n" in run.request.initial_message:
             failed.set()
-            return AgentResult(error="The agent did not finish within 900 seconds.")
+            return AgentResult(error="The agent did not finish within 600 seconds.")
         await failed.wait()
         result = await review(run)
         finished.append(run.request.initial_message)
@@ -372,11 +379,31 @@ async def test_a_failing_reviewer_is_reported_after_every_other_reviewer_finishe
 
     assert failure.value.code == "reviewer-failed"
     assert "'library-first'" in failure.value.message
-    assert "The agent did not finish within 900 seconds." in failure.value.message
+    assert "The agent did not finish within 600 seconds." in failure.value.message
     assert failure.value.remedy == "Run check-spec-adherence again."
     assert len(fake.runs) == RUN_COUNT
     assert len(finished) == RUN_COUNT - 1
     assert not any(scratch.exists() for scratch in scratches)
+
+
+async def test_a_reviewer_that_runs_out_of_time_fails_the_review(tool: Path) -> None:
+    async def never_answers(run: FakeRun) -> AgentResult:
+        """A reviewer that never finishes, stopped at its limit the way every agent provider stops one."""
+        timeout = run.request.timeout_seconds
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(timeout):
+                await asyncio.Event().wait()
+        return AgentResult(error=f"The agent did not finish within {timeout} seconds.")
+
+    fake = Reviewers(never_answers)
+
+    with pytest.raises(SmartToolCreatorError) as failure:
+        await check_spec_adherence(directory=tool, checks=["library-first"], timeout_seconds=1, intelligence=fake)
+
+    assert [request.timeout_seconds for request in fake.requests] == [1]
+    assert failure.value.code == "reviewer-failed"
+    assert "The agent did not finish within 1 seconds." in failure.value.message
+    assert failure.value.remedy == "Run check-spec-adherence again."
 
 
 async def test_a_cancelled_review_cancels_its_reviewers_and_removes_their_scratch_directories(tool: Path) -> None:
@@ -464,13 +491,14 @@ def test_the_cli_prints_the_message_and_exits_one_only_when_a_check_deviates(
 
     monkeypatch.setattr("smart_tool_creator.lib.check_spec_adherence", fake)
 
-    result = runner.invoke(app, ["check-spec-adherence", "--max-parallel-reviews", "2"])
+    result = runner.invoke(app, ["check-spec-adherence", "--max-parallel-reviews", "2", "--timeout", "600"])
 
     assert (result.exit_code, result.stdout) == (exit_code, f"{OUTPUT_MESSAGE}\n")
-    assert received["max_parallel_reviews"] == 2
+    assert (received["max_parallel_reviews"], received["timeout_seconds"]) == (2, 600)
 
 
-def test_the_cli_refuses_a_limit_below_one_as_bad_usage() -> None:
-    result = runner.invoke(app, ["check-spec-adherence", "--max-parallel-reviews", "0"])
+@pytest.mark.parametrize("option", ["--max-parallel-reviews", "--timeout"])
+def test_the_cli_refuses_a_limit_below_one_as_bad_usage(option: str) -> None:
+    result = runner.invoke(app, ["check-spec-adherence", option, "0"])
 
     assert result.exit_code == 2

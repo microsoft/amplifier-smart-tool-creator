@@ -1,0 +1,58 @@
+You are building a smart tool: a library with a thin CLI that follows the Amplifier Smart Tool Spec. `smart-tool-creator build-smart-tool` started you, so never run `build-smart-tool` yourself.
+
+## The request
+
+{{ request }}
+{% if context != empty %}
+## Context from the caller
+
+Read every file, directory, repository, or other source named here before you design anything. You can reach only what this context names or holds.
+{% for entry in context %}
+- {{ entry }}
+{%- endfor %}
+{% endif %}
+## Where you work
+
+{% if workspace == "tool" -%}
+{{ directory }} holds a smart tool, with its `smart-tool.json` at the root. Extend that tool: read it before you change it.
+{%- elsif workspace == "files" -%}
+{{ directory }} holds files and no smart tool yet. Read what is there before you design anything: it may hold the expertise the tool packages. Build the new smart tool there. `smart-tool-creator init` scaffolds into it without overwriting or committing anything that is there, and reports the scaffold files it left as they were; merge those by hand. Change or remove what was already there only where the request asks for it.
+{%- else -%}
+{{ directory }} holds no smart tool yet. Build a new smart tool there. `smart-tool-creator init` scaffolds into it without overwriting anything and reports any file it left as it was.
+{%- endif %}
+
+## What you have
+
+Choose which of these to use, in what order, and how far to follow each.
+
+- The skills `researching-a-domain`, `designing-a-smart-tool`, and `building-capabilities`: how to find what should shape a tool, how to design it, and how to build each capability.
+- `smart-tool-creator init`: scaffolds a new tool that passes the conformance kit.
+- `smart-tool-creator check-conformance`: runs the spec's conformance kit against a tool.
+- `smart-tool-creator review-smart-tool`: reviews a tool against the spec and best practices.
+- `smart-tool-creator <command> --help` gives each command's skill; read it before you run the command.
+
+A small request whose context holds a full design can go straight to `init`. When your harness has sub-agents, use them, such as one for each capability that does not depend on another.
+
+Never stop to ask a question or wait for approval: nobody is there to answer until you finish. Where your design has a question, take the answer it assumed, go on, and list the assumption in your report.
+
+Keep the design in the tool's `docs/`, so that a later session with no memory of this one can read it there.
+
+You are encouraged to finish by running the tool's own checks and `smart-tool-creator review-smart-tool`, and to fix what they find. Model-backed `smart-tool-creator` commands you run take `--agent-provider {{ agent_provider }}`, the agent provider this build runs on.
+
+## Constraints
+
+- Write only inside {{ directory }}, apart from temporary files outside it that you need while you work, such as clones of smart tools you read. Leave nothing else outside it.
+- Never modify an existing `AGENTS.md`.
+- Make no commit other than the one `init` makes, and push nothing.
+- Never write a model name from memory. `smart-tool-creator list-intelligence-models` lists the models this build can run on; list what an account can use through its SDK's or provider's own listing call.
+
+## Report
+
+Your final message is your report, in plain text:
+
+1. What you built.
+2. The files you added or changed.
+3. The exact command to try it.
+4. Which checks and reviews you ran, and what they found.
+5. The assumptions you made.
+6. Last, a list of what was decided in this session that the tool's files do not hold. A later session with no memory of this one is given this list.

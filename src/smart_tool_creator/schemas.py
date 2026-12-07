@@ -1,5 +1,6 @@
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, NamedTuple, get_args
+from typing import Any, Literal, NamedTuple, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -149,7 +150,7 @@ class Capability(NamedTuple):
     name: str
     summary: str
     model_backed: bool
-    skill: str  # the capability's skill body, a Markdown file relative to the skill directory
+    skill: str  # its skill body relative to the skill directory: Markdown, or an Agent Skill at skills/<name>/SKILL.md
     resources: tuple[str, ...] = ()  # the files and folders that skill refers to, relative to the skill directory
 
 
@@ -175,6 +176,9 @@ class Scaffold(BaseModel):
 
     root: Path = Field(description="The new tool's distribution root")
     files: list[Path] = Field(description="Every file written, relative to the root")
+    not_written: list[Path] = Field(
+        description="Every file the scaffold has that was already there and left as it was, relative to the root"
+    )
     references: list[str] = Field(description="The repositories cloned into reference/")
     output_message: str = Field(
         description="What was created and what to do next in the new tool, for the calling agent"
@@ -401,30 +405,163 @@ class SmartToolReview(BaseModel):
 
 # endregion
 
-# region: Add smart capability
+# region: Build smart tool
+
+BuildStatus = Literal["running", "done", "cancelled", "timed-out", "failed"]
+# A build's status as its record and its process tell it: `crashed` is running by its record with its process gone.
+BuildState = Literal["running", "crashed", "done", "cancelled", "timed-out", "failed"]
+BuildEventKind = Literal["started", "progress", "reasoning", "tool", "usage", "steered", "finished", "failed"]
+# The fields of a tool event's data that hold its arguments and result in full, left out of its short form.
+FULL_FIELDS = ("arguments", "result", "detailed_result")
+# Past this many characters, a string in an event's short form is cut, marked with where the whole string is.
+SHORTENED_LENGTH = 500
 
 
-class Check(BaseModel):
-    """One of the extended tool's own checks, as it stood after the agent finished."""
+class BuildRecord(BaseModel):
+    """A build as its build.json keeps it, so other processes and later builds can find it."""
 
-    name: str
-    command: list[str]
-    status: Literal["passed", "failed", "skipped"]
-    output: str = Field(
-        description="The tail of the combined output when it failed, the reason when it was skipped, empty when it passed"
+    build_id: str
+    request: str
+    directory: Path = Field(description="The tool the build works in")
+    context: list[str] = Field(default_factory=list)
+    resume: str | None = Field(default=None, description="The build whose session this one continues")
+    agent_provider: AgentProvider
+    model: str
+    reasoning_effort: ReasoningEffort | None = Field(description="What was sent; None when the model takes none")
+    session_id: str | None = None
+    status: BuildStatus = "running"
+    timeout_seconds: int | None = Field(default=None, description="The build's deadline; None when it has none")
+    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    ended_at: datetime | None = None
+    pid: int | None = Field(
+        default=None, description="The process running the build; a running build whose process is gone has crashed"
     )
-
-
-class AddedCapability(BaseModel):
-    """What add_smart_capability produced."""
-
-    root: Path = Field(description="The extended tool's distribution root")
-    report: str = Field(description="The agent's final message: what it added, how to try it, caveats")
-    checks: list[Check] = Field(description="The tool's own checks, run after the work finished")
-    fix_rounds: int = Field(description="Extra agent runs spent on failing checks")
-    output_message: str = Field(
-        description="The report, the checks, what to do next, and any check still failing, for the calling agent"
+    pid_started: float | None = Field(
+        default=None,
+        description="When that process started, in seconds since boot, so a later process given its pid is not taken for it",
     )
+    last_event: datetime | None = None
+    detached: bool = Field(default=False, description="Whether the build runs in a process of its own")
+
+
+class BuildEvent(BaseModel):
+    """One thing that happened in a build, as one JSON line in the build's events.jsonl."""
+
+    id: int = Field(description="Its line number in the build's events.jsonl, from 1")
+    build_id: str
+    time: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    kind: BuildEventKind
+    text: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class BuildResult(BaseModel):
+    """How a build ended. A build that was cancelled, timed out, or failed can be continued with `next`."""
+
+    build_id: str
+    status: BuildStatus
+    directory: Path = Field(description="The tool the build worked in")
+    report: str = Field(description="The agent's final message, or why there is none")
+    session_id: str | None = Field(description="The agent session a later build continues")
+    resumable: bool = Field(description="Whether `next` can continue the session on this machine")
+    next: str = Field(description="The command that continues the session, with the change to make in its quotes")
+    output_message: str = Field(description="The report, how the build ended, and how to go on, for the calling agent")
+
+
+def brief(event: BuildEvent, truncate: bool = True) -> BuildEvent | None:
+    """The event as activity reads return it; None for a `usage` event, which says nothing about the work.
+
+    Its short form leaves out the agent's prompt and a tool's full arguments and result, and cuts every other long
+    string but the final report, marked with the line of events.jsonl that keeps it whole. With `truncate` False, the
+    event is as events.jsonl keeps it.
+    """
+    if event.kind == "usage":
+        return None
+    if not truncate:
+        return event
+    data = dict(event.data)
+    match event.kind:
+        case "started" if isinstance(data.get("agent_request"), dict):
+            data["agent_request"] = {
+                key: value for key, value in data["agent_request"].items() if key != "initial_message"
+            }
+        case "tool":
+            data = {key: value for key, value in data.items() if key not in FULL_FIELDS}
+    # The report is what a build ends with, so it is never cut.
+    whole = {"report"} if event.kind == "finished" else set()
+    data = {key: value if key in whole else _cut(value, event.id) for key, value in data.items()}
+    return event.model_copy(update={"text": _cut(event.text, event.id), "data": data})
+
+
+def _cut(value: Any, line: int) -> Any:
+    """`value` with every string in it longer than SHORTENED_LENGTH cut, and marked with where it is whole."""
+    if isinstance(value, str):
+        if len(value) <= SHORTENED_LENGTH:
+            return value
+        return (
+            f"{value[:SHORTENED_LENGTH]}...[cut at {SHORTENED_LENGTH:,} of {len(value):,} chars; full: line {line} of "
+            "events.jsonl]"
+        )
+    if isinstance(value, dict):
+        return {key: _cut(item, line) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_cut(item, line) for item in value]
+    return value
+
+
+class BuildActivity(BaseModel):
+    """A build as it stands and its events, each in its short form, or as events.jsonl keeps it."""
+
+    build: BuildRecord
+    state: BuildState
+    process_log: Path | None = Field(description="What a detached build's own process printed; None for any other")
+    events: list[BuildEvent] = Field(description="In order, without `usage` events")
+
+
+class BuildSummary(BaseModel):
+    """One build, as a list of builds shows it."""
+
+    build_id: str
+    state: BuildState
+    request: str
+    directory: Path = Field(description="The tool the build works in")
+    started_at: datetime
+    ended_at: datetime | None
+    agent_provider: AgentProvider
+    model: str
+    resume: str | None = Field(description="The build whose session this one continues")
+    detached: bool
+    resumable: bool = Field(description="Whether a new build can continue its session on this machine")
+    has_report: bool
+
+
+class UnreadableBuild(BaseModel):
+    """A build folder whose build.json cannot be read, or the builds directory itself, so a list cannot show it."""
+
+    directory: Path
+    reason: str
+    remedy: str
+
+
+class BuildList(BaseModel):
+    """Every build a list found, and the build folders it found but could not read."""
+
+    builds: list[BuildSummary] = Field(description="Newest first")
+    unreadable: list[UnreadableBuild]
+
+
+class BuildDetail(BaseModel):
+    """One build as it stands: its record, its report, and how it connects to the builds around it."""
+
+    build: BuildRecord
+    state: BuildState
+    build_directory: Path = Field(description="Where the build keeps its files")
+    report: str | None = Field(description="The agent's final message, from report.md; None until it writes one")
+    process_log: Path | None = Field(description="What a detached build's own process printed; None for any other")
+    resumable: bool = Field(description="Whether a new build can continue its session on this machine")
+    next: str = Field(description="The command that continues the session, with the change to make in its quotes")
+    resumes: str | None = Field(description="The build whose session this one continues")
+    resumed_by: list[str] = Field(description="The builds that continue this one's session, oldest first")
 
 
 # endregion

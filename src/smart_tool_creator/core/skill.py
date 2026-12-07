@@ -24,7 +24,8 @@ DISTRIBUTION = "amplifier-smart-tool-creator"
 
 # One table drives the skill's capability list, so it cannot drift from what the CLI exposes.
 # Every capability added to the library gets a row here, naming the capability's own skill:
-# the Markdown in the `skills/` folder beside its code, at `capabilities/<name>/skills/skill_<capability>.md`.
+# the Markdown in the `skills/` folder beside its code, at `capabilities/<name>/skills/skill_<capability>.md`. A skill
+# for building a smart tool is its own capability's skill: `skills/<name>/SKILL.md`, in the Agent Skills format.
 CAPABILITIES = (
     Capability(
         "manifest", "Print the tool's manifest as JSON.", model_backed=False, skill="core/skills/skill_manifest.md"
@@ -67,15 +68,64 @@ CAPABILITIES = (
         skill="capabilities/check_best_practices/skills/skill_check_best_practices.md",
     ),
     Capability(
-        "add-smart-capability",
-        "Add one model-backed capability to an existing smart tool, verified against that tool's own checks.",
+        "build-smart-tool",
+        "Build a new smart tool, or extend one, with one agent that has the creator's skills; continue it later.",
         model_backed=True,
-        skill="capabilities/add_smart_capability/skills/skill_add_smart_capability.md",
+        skill="capabilities/build_smart_tool/skills/skill_build_smart_tool.md",
+    ),
+    Capability(
+        "steer-build",
+        "Send a message to a running build's agent, from any process.",
+        model_backed=False,
+        skill="capabilities/build_smart_tool/skills/skill_steer_build.md",
+    ),
+    Capability(
+        "cancel-build",
+        "Cancel a running build, from any process; its session can still be continued.",
+        model_backed=False,
+        skill="capabilities/build_smart_tool/skills/skill_cancel_build.md",
+    ),
+    Capability(
+        "read-build-activity",
+        "Print a build's state and what its agent has done, as JSON.",
+        model_backed=False,
+        skill="capabilities/build_smart_tool/skills/skill_read_build_activity.md",
+    ),
+    Capability(
+        "list-builds",
+        "Print every build on this machine, newest first, or the builds of one tool, as JSON.",
+        model_backed=False,
+        skill="capabilities/build_smart_tool/skills/skill_list_builds.md",
+    ),
+    Capability(
+        "read-build",
+        "Print a build with its report and the command that continues it, as JSON.",
+        model_backed=False,
+        skill="capabilities/build_smart_tool/skills/skill_read_build.md",
+    ),
+    Capability(
+        "researching-a-domain-skill",
+        "Print the skill for finding what should shape a smart tool: past sessions, the expertise, other tools.",
+        model_backed=False,
+        skill="skills/researching-a-domain/SKILL.md",
+    ),
+    Capability(
+        "designing-a-smart-tool-skill",
+        "Print the skill for designing a smart tool from findings and the reference smart tools, with its questions.",
+        model_backed=False,
+        skill="skills/designing-a-smart-tool/SKILL.md",
+    ),
+    Capability(
+        "building-capabilities-skill",
+        "Print the skill for building one capability, deterministic or model-backed, in a smart tool.",
+        model_backed=False,
+        skill="skills/building-capabilities/SKILL.md",
     ),
 )
 
 # Paths relative to the skill directory. Both ship inside the package, so both resolve after installation.
 SKILL_RESOURCES = ("SMART_TOOL.md", "lib.py")
+AGENT_SKILL = "SKILL.md"
 
 ENVIRONMENT = Environment(undefined=StrictUndefined)
 # Capability skills are Liquid templates so what they say about defaults cannot drift from the code that applies them.
@@ -164,8 +214,7 @@ def _capability_skill(name: str) -> str:
     # The body and the resources are checked together, so neither can name a file the package does not ship.
     body_path, *resources = _installed((entry.skill, *entry.resources))
     kind = "Model-backed." if entry.model_backed else "Deterministic."
-    template = (skill_directory() / body_path).read_text(encoding="utf-8")
-    body = [kind, "", ENVIRONMENT.render(template, **SKILL_VARIABLES).strip()]
+    body = [kind, "", skill_body(body_path)]
     return _document(
         f"{tool} {entry.name}",
         [f"Part of `{tool}`; `{tool} --help` is the tool's skill."],
@@ -173,6 +222,17 @@ def _capability_skill(name: str) -> str:
         body,
         resources,
     )
+
+
+def skill_body(path: str) -> str:
+    """The body of a capability's skill: its Liquid template rendered, or an Agent Skill without its frontmatter.
+
+    An agent is handed an Agent Skill's file as it is, so it is printed as it is and never rendered.
+    """
+    text = (skill_directory() / path).read_text(encoding="utf-8")
+    if Path(path).name == AGENT_SKILL:
+        return text.split("---", 2)[2].strip()
+    return ENVIRONMENT.render(text, **SKILL_VARIABLES).strip()
 
 
 def _document(name: str, header: list[str], heading: str, body: list[str], resources: list[str]) -> str:

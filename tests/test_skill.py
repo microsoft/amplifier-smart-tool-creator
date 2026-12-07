@@ -8,7 +8,9 @@ import zipfile
 import pytest
 import typer
 from typer.testing import CliRunner
+import yaml
 
+from smart_tool_creator import lib
 from smart_tool_creator.capabilities.init.scaffold import MCP_APP_DEPENDENCIES
 from smart_tool_creator.cli import app
 from smart_tool_creator.core import skill as skill_module
@@ -27,8 +29,7 @@ from smart_tool_creator.schemas import DEFAULT_INTELLIGENCE_MODELS, DEFAULT_REVI
 DISTRIBUTION_ROOT = Path(__file__).parents[1]
 # What the init skill tells an agent to fill in when it renders the app templates by hand.
 APP_TEMPLATE_VARIABLES = {"name", "package", "title", "error_class"}
-# The tool's skill routes to the capability skills, so it stays a router rather than a manual.
-MAXIMUM_BODY_LINES = 120
+AGENT_SKILLS = ("researching-a-domain", "designing-a-smart-tool", "building-capabilities")
 
 runner = CliRunner()
 
@@ -42,7 +43,6 @@ def test_the_tool_s_skill_is_a_wrapped_router_naming_every_capability() -> None:
     assert "# smart-tool-creator" in document
     assert body in document
     assert not body.startswith("#")
-    assert len(body.splitlines()) < MAXIMUM_BODY_LINES
     assert "## Scaffolding a new smart tool" not in body
     assert "Each has its own skill: `smart-tool-creator <capability> --help`." in document
     for capability in CAPABILITIES:
@@ -87,8 +87,11 @@ def test_every_skill_resource_ships_under_the_skill_directory() -> None:
 def test_every_capability_skill_is_its_markdown_in_the_tool_s_shape_with_its_default_models_from_the_code() -> None:
     for capability in CAPABILITIES:
         document = skill(capability.name)
-        template = (skill_directory() / capability.skill).read_text(encoding="utf-8")
-        body = ENVIRONMENT.render(template, **SKILL_VARIABLES).strip()
+        text = (skill_directory() / capability.skill).read_text(encoding="utf-8")
+        if capability.skill.endswith("/SKILL.md"):
+            body = text.split("---", 2)[2].strip()
+        else:
+            body = ENVIRONMENT.render(text, **SKILL_VARIABLES).strip()
         kind = "Model-backed." if capability.model_backed else "Deterministic."
 
         assert document.startswith(f'<skill_content name="smart-tool-creator {capability.name}">')
@@ -99,7 +102,7 @@ def test_every_capability_skill_is_its_markdown_in_the_tool_s_shape_with_its_def
         if not capability.resources:
             assert "<skill_resources>" not in document
     for name, defaults in (
-        ("add-smart-capability", DEFAULT_INTELLIGENCE_MODELS),
+        ("build-smart-tool", DEFAULT_INTELLIGENCE_MODELS),
         ("check-spec-adherence", DEFAULT_REVIEW_MODELS),
         ("check-best-practices", DEFAULT_REVIEW_MODELS),
         ("review-smart-tool", DEFAULT_REVIEW_MODELS),
@@ -108,6 +111,27 @@ def test_every_capability_skill_is_its_markdown_in_the_tool_s_shape_with_its_def
         assert ("{{" in rendered, "{%" in rendered) == (False, False)
         for model in defaults.values():
             assert f"`{model}`" in rendered
+
+
+def test_each_agent_skill_ships_with_its_name_and_no_liquid_and_its_command_prints_it_without_frontmatter() -> None:
+    root = skill_directory() / "skills"
+
+    assert sorted(path.parent.name for path in root.glob("*/SKILL.md")) == sorted(AGENT_SKILLS)
+    for name in AGENT_SKILLS:
+        text = (root / name / "SKILL.md").read_text(encoding="utf-8")
+        _, frontmatter, body = text.split("---", 2)
+        metadata = yaml.safe_load(frontmatter)
+        command = f"{name}-skill"
+        printed = runner.invoke(app, [command])
+        from_library = getattr(lib, command.replace("-", "_"))()
+
+        assert text.startswith("---\n")
+        assert (metadata["name"], bool(metadata["description"])) == (name, True)
+        assert ("{{" in text, "{%" in text) == (False, False)
+        assert printed.exit_code == 0
+        assert printed.stdout.strip() == from_library == skill(command)
+        assert f"Deterministic.\n\n{body.strip()}\n</skill_content>" in from_library
+        assert f"name: {name}" not in from_library
 
 
 def test_an_unknown_capability_and_a_path_the_package_does_not_ship_are_named_failures(

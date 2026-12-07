@@ -12,6 +12,7 @@ from smart_tool_creator.capabilities.review.reviewers import (
     counts,
     parallel_limit,
     require_smart_tool,
+    require_timeout,
     run_reviewers,
 )
 from smart_tool_creator.intelligence.interface import Intelligence, select_intelligence
@@ -39,15 +40,17 @@ async def check_best_practices(
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     max_parallel_reviews: int = DEFAULT_MAX_PARALLEL_REVIEWS,
+    timeout_seconds: int | None = None,
     intelligence: Intelligence | None = None,
 ) -> BestPracticesReport:
     """Review the smart tool at `directory` against the best practices, and suggest what its author may change."""
     root = (Path.cwd() if directory is None else directory).resolve()
     limit = parallel_limit(max_parallel_reviews)
+    require_timeout(timeout_seconds)
     intelligence, model = select_intelligence(intelligence, agent_provider, model, DEFAULT_REVIEW_MODELS)
     reasoning_effort = reasoning_effort_for(model, reasoning_effort, DEFAULT_REVIEW_REASONING_EFFORT)
     runs = preflight(root, checks, intelligence)
-    return await review(root, runs, intelligence, model, reasoning_effort, limit)
+    return await review(root, runs, intelligence, model, reasoning_effort, limit, timeout_seconds)
 
 
 def preflight(root: Path, checks: list[str] | None, intelligence: Intelligence) -> list[list[PracticeCheck]]:
@@ -70,9 +73,10 @@ async def review(
     model: str,
     reasoning_effort: ReasoningEffort | None,
     limit: asyncio.Semaphore,
+    timeout_seconds: int | None,
 ) -> BestPracticesReport:
     """The reviewers' findings on the tool at `root`, each run waiting on `limit`, which tiers run together share."""
-    reviewed = await run_reviewers(TIER, runs, root, intelligence, model, reasoning_effort, limit)
+    reviewed = await run_reviewers(TIER, runs, root, intelligence, model, reasoning_effort, limit, timeout_seconds)
     findings = [
         PracticeFinding.model_validate(
             {

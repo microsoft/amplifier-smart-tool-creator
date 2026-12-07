@@ -51,10 +51,16 @@ runner = CliRunner()
 
 
 class FakeRun:
-    """An agent run whose work is a script, which a cancel interrupts the way a drained session ends."""
+    """An agent run whose work is a script, which a cancel interrupts the way a drained session ends.
+
+    Like an agent provider, it keeps its session in the request's session directory when there is one.
+    """
 
     def __init__(self, request: AgentRequest, script: "Script") -> None:
         self.request = request
+        if request.session_directory is not None:
+            request.session_directory.mkdir(parents=True, exist_ok=True)
+            (request.session_directory / f"{SESSION}.jsonl").write_text("{}\n", encoding="utf-8")
         self.steered: list[str] = []
         self.steer_arrived = asyncio.Event()
         self._log = EventLog()

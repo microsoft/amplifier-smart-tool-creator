@@ -44,7 +44,7 @@ def answers(
     async def review(run: FakeRun) -> AgentResult:
         asked = _asked(run.request.initial_message)
         if failing in asked:
-            return AgentResult(error="The agent did not finish within 900 seconds.")
+            return AgentResult(error="The agent did not finish within 600 seconds.")
         findings = []
         for identifier in asked:
             spec = identifier in SPEC_IDS
@@ -146,6 +146,7 @@ async def test_the_kit_and_exactly_the_selected_checks_run(
     assert (review.spec_adherence is not None) == any(identifier in SPEC_IDS for identifier in asked)
     assert (review.best_practices is not None) == any(identifier in PRACTICE_IDS for identifier in asked)
     assert (review.incomplete, review.failed) == ([], False)
+    assert all(run.request.timeout_seconds is None for run in fake.runs)
     if review.spec_adherence is not None:
         assert [finding.id for finding in review.spec_adherence.findings] == [
             identifier for identifier in SPEC_IDS if identifier in asked
@@ -190,6 +191,16 @@ async def test_the_provider_preflight_runs_before_the_kit(tool: Path, kit: Kit) 
     assert (kit.runs, fake.runs) == ([], [])
 
 
+async def test_a_reviewer_time_limit_below_one_is_refused_before_the_kit_or_a_reviewer(tool: Path, kit: Kit) -> None:
+    fake = Reviewers()
+
+    with pytest.raises(SmartToolCreatorError) as failure:
+        await review_smart_tool(directory=tool, timeout_seconds=0, intelligence=fake)
+
+    assert failure.value.code == "invalid-timeout"
+    assert (kit.runs, fake.runs) == ([], [])
+
+
 async def test_a_failing_kit_is_a_gate_no_reviewer_passes(tool: Path, kit: Kit) -> None:
     kit.verdict = "FAIL"
     fake = Reviewers()
@@ -211,7 +222,7 @@ async def test_a_failing_kit_is_a_gate_no_reviewer_passes(tool: Path, kit: Kit) 
     assert review.output_message.endswith("Next: fix the failing rules, then run review-smart-tool again.")
 
 
-async def test_both_reviewer_tiers_share_one_limit(tool: Path, kit: Kit) -> None:
+async def test_both_reviewer_tiers_share_one_limit_and_one_time_limit(tool: Path, kit: Kit) -> None:
     working = most = 0
     review = answers()
 
@@ -225,9 +236,10 @@ async def test_both_reviewer_tiers_share_one_limit(tool: Path, kit: Kit) -> None
 
     fake = Reviewers(counted)
 
-    await review_smart_tool(directory=tool, max_parallel_reviews=3, intelligence=fake)
+    await review_smart_tool(directory=tool, max_parallel_reviews=3, timeout_seconds=600, intelligence=fake)
 
     assert (most, len(fake.runs)) == (3, RUN_COUNT)
+    assert [run.request.timeout_seconds for run in fake.runs] == [600] * RUN_COUNT
 
 
 async def test_deviations_come_before_suggestions_and_only_deviations_fail_the_review(tool: Path, kit: Kit) -> None:
@@ -314,15 +326,20 @@ def test_the_cli_passes_tiers_and_checks_and_exits_one_only_when_the_review_fail
 
     result = runner.invoke(
         app,
-        ["review-smart-tool", "--tier", "conformance", "--tier", "best-practices", "--check", "current-models"],
+        [
+            "review-smart-tool",
+            *("--tier", "conformance", "--tier", "best-practices", "--check", "current-models", "--timeout", "600"),
+        ],
     )
 
     assert (result.exit_code, result.stdout) == (exit_code, f"{OUTPUT_MESSAGE}\n")
     assert (received["tiers"], received["checks"]) == (["conformance", "best-practices"], ["current-models"])
+    assert received["timeout_seconds"] == 600
 
 
-def test_the_cli_refuses_a_tier_that_is_not_one_as_bad_usage() -> None:
-    result = runner.invoke(app, ["review-smart-tool", "--tier", "nope"])
+@pytest.mark.parametrize("arguments", [["--tier", "nope"], ["--timeout", "0"]])
+def test_the_cli_refuses_a_tier_that_is_not_one_or_a_time_limit_below_one_as_bad_usage(arguments: list[str]) -> None:
+    result = runner.invoke(app, ["review-smart-tool", *arguments])
 
     assert result.exit_code == 2
 

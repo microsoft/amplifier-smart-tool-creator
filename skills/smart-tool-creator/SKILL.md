@@ -3,11 +3,11 @@ name: smart-tool-creator
 description: >-
   Create, validate, and evaluate smart tools that follow the Amplifier Smart Tool Spec,
   by driving the smart-tool-creator smart tool from a CLI, a library, or an agent. Use
-  when (1) packaging domain expertise as a standalone tool any agent can call, (2)
-  checking an existing smart tool against the spec and its conformance kit, (3)
-  measuring how well a smart tool's model-backed capabilities work. Triggers on "smart
-  tool", "smart-tool-creator", "amplifier smart tool", "conformance kit", "SMART_TOOL.md",
-  "smart-tool.json".
+  when (1) packaging domain expertise as a standalone tool any agent can call, or
+  extending one, (2) checking an existing smart tool against the spec and its conformance
+  kit, (3) measuring how well a smart tool's model-backed capabilities work. Triggers on
+  "smart tool", "smart-tool-creator", "amplifier smart tool", "conformance kit",
+  "SMART_TOOL.md", "smart-tool.json".
 license: MIT
 metadata:
   author: DavidKoleczek
@@ -24,13 +24,13 @@ the spec, and evaluates a tool's model-backed capabilities in isolation.
 
 ```bash
 # as a CLI, choosing the agent provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0"
 
 # as a library
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0"
 
 # once, without installing
-uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.6.1" smart-tool-creator --help
+uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0" smart-tool-creator --help
 ```
 
 ## Use it

@@ -1,5 +1,13 @@
 Scaffolded {{ name }} at {{ root }}
-  {{ files | size }} files written as a {{ language }} tool with {% if agent_providers != empty %}the {{ agent_provider_series }} agent provider{% if agent_providers.size > 1 %}s{% endif %}{% else %}no agent provider{% endif %}, committed to a new git repository{% if placeholder %} with no remote{% else %} whose origin is {{ repository }}{% endif %}
+  {{ files | size }} files written as a {{ language }} tool with {% if agent_providers != empty %}the {{ agent_provider_series }} agent provider{% if agent_providers.size > 1 %}s{% endif %}{% else %}no agent provider{% endif %}, committed to {% if existing %}the git repository already there{% else %}a new git repository{% endif %}{% if origin != empty %} whose origin is {{ origin }}{% elsif existing %} with no origin{% else %} with no remote{% endif %}
+{%- if not_written != empty %}
+  left as they were, since they were already there, and not committed:
+{%- for file in not_written %}
+    {{ file }}
+{%- endfor %}
+    Compare each with what the scaffold has and merge by hand. Scaffolding the same options into an empty temporary
+    directory shows what each would have held.
+{%- endif %}
   environment synced{% if agent_providers != empty %} with every agent provider installed{% endif %}: `uv run {{ name }} manifest` works from that directory
 {%- if skill %}
   Agent Skill at skills/{{ name }}/SKILL.md
@@ -28,7 +36,7 @@ Next:
 {%- if placeholder %}
   the install instructions in README.md, SMART_TOOL.md, the skill, and pyproject.toml point at the placeholder {{ repository }}
     and do not work until the tool is pushed. When ready: create the repository, replace the placeholder everywhere it
-    appears, then `git remote add origin <url>` and `git push -u origin main`
+    appears, then {% if origin == empty %}`git remote add origin <url>` and {% endif %}`git push -u origin {{ branch }}`
 {%- else %}
-  create {{ repository }} if it does not exist yet, then `git push -u origin main`
+  create {{ repository }} if it does not exist yet, then `git push -u origin {{ branch }}`
 {%- endif %}

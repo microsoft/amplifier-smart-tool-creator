@@ -1,8 +1,8 @@
-`init` creates a new smart tool in a new git repository: manifest, descriptor, library, thin
-CLI, docs, tests, and an `AGENTS.md`, already passing the conformance kit. It syncs the tool's
-environment, makes the first commit, and shallow-clones the spec and the agent provider SDKs
-into a gitignored `reference/` to read while developing. It needs the network. Nothing is
-pushed.
+`init` creates a new smart tool in a git repository: manifest, descriptor, library, thin CLI,
+docs, tests, and an `AGENTS.md`, already passing the conformance kit when every file was written.
+It syncs the tool's environment, commits what it made, and shallow-clones the spec and the agent
+provider SDKs into a gitignored `reference/` to read while developing. It needs the network.
+Nothing is pushed.
 
 ```bash
 smart-tool-creator init incident-postmortem \
@@ -19,8 +19,10 @@ From Python: `init()` in `smart_tool_creator.lib`.
   manifest name, the CLI command, and the package name. Required.
 - `--description TEXT`: one sentence on what the tool is for and when to reach for it; it
   becomes the manifest description. Required.
-- `--directory PATH`: where to create it. It must not exist, or must be empty. Default:
-  `NAME` under the current directory.
+- `--directory PATH`: where to create it. Default: `NAME` under the current directory. What it
+  already holds is left as it is and kept out of the commit: a file the scaffold has is not
+  written, and a git repository keeps its history, branch, and remotes, with `origin` added
+  only when it has none.
 - `--language`: the language of the tool. `uv-python` is the only one and the default.
 - `--agent-provider NAME`: repeatable; `copilot`, `amplifier-agent`, `codex`, or `claude`, for
   the tool's model-backed capabilities. Each becomes an optional extra of the tool, installed,
@@ -56,7 +58,7 @@ tool, the view would show one answer once, or you do not yet know what the perso
 Decide who drives before you build. Start with a view only: the agent drives, the app shows
 (a check viewer). Add a few actions on what exists when needed (an environment dashboard with a
 destroy action). Build a workspace, where the person also starts and steers work, only when
-that is the point (a 3D modeling or image workspace).
+that is the point (a design workspace).
 
 {% raw %}To add an MCP App to a tool that exists, let `init` render it for the tool's name:
 
@@ -82,6 +84,7 @@ and drop the suffix.{% endraw %}
 ## Result
 
 `root` (the new tool's directory), `files` (every file written, relative to `root`),
+`not_written` (every file the scaffold has that was already there and left as it was),
 `references` (the repositories cloned into `reference/`), and `output_message`, which the CLI
 prints. Then work inside the new repository and follow the "Next" steps in `output_message`.
 Pushing, and creating the remote, is the user's call.
@@ -90,8 +93,9 @@ Pushing, and creating the remote, is the user's call.
 
 The message goes to stderr and the exit code is 1. Checked before a file is written, so
 nothing is left behind: the name is not a slug, the description is empty, `--repository` is
-not `https://`, an agent provider is named twice, the directory is a file or not empty, `git`
-or `uv` (or `pnpm` with `--mcp-app`) is not on `PATH`, or git has no `user.name` or
-`user.email`. A later step (`uv sync`, a reference clone, the app build) that fails leaves a
-partial tool, which must be removed before `init` runs again. A bad invocation, including an
+not `https://`, an agent provider is named twice, the directory is a file, `git` or `uv` (or
+`pnpm` with `--mcp-app`) is not on `PATH`, or git has no `user.name` or `user.email`. A later
+step (`uv sync`, a reference clone, the app build) that fails leaves a partial tool and names
+any file left as it was, the likely cause. Remove what `init` added before it runs again, or
+it leaves those files as they are too. A bad invocation, including an
 unknown agent provider or `--agent-provider` with `--no-agent-providers`, exits 2.

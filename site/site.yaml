@@ -6,7 +6,7 @@ name: Smart Tool Creator
 title: Smart Tool Creator | Amplifier Smart Tools
 description: >-
   Smart Tool Creator builds Amplifier Smart Tools. It scaffolds the structure the specification requires,
-  checks a tool against the conformance kit, reviews it against the specification, and adds model-backed capabilities.
+  checks a tool against the conformance kit, reviews it against the specification, and turns what you know into a built tool.
 
 # The large headline. Each entry is one line.
 promise:
@@ -51,7 +51,7 @@ sections:
         text: An agent reports back suggestions to make your tool better.
         icon: search
       - title: The tool's own checks
-        text: It runs the tool's tests, prek, and the conformance kit, and fixes what fails.
+        text: A build's agent is asked to run the tool's tests, prek, and the conformance kit, and to fix what fails.
         icon: loop
 
 # Other tools at the end of the page, by their key in the theme's family.json.

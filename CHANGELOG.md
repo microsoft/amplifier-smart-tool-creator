@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.7.0 (2026-12-07)
+
+### Breaking
+
+- Removed `add-smart-capability`, `lib.add_smart_capability`, and `AddedCapability`. To add a capability to an existing smart tool, run `build-smart-tool` on the tool directory, or follow the `building-capabilities` skill printed by `building-capabilities-skill`.
+- The `copilot` extra installs `microsoft-copilot-sdk` 2.x. It replaces `github-copilot-sdk` 1.x, which is deprecated. The two SDKs cannot be in one environment: both install with no error, and one of them stops working.
+  - Most installs need no action. `uv tool install` replaces the old SDK. Amplifier Agent with OpenAI or Anthropic models uses neither SDK.
+  - A project that needs the old SDK, such as one that installs `amplifier-agent[github-copilot]`, has three options:
+    - Use amplifier-smart-tool-creator as a tool (`uv tool install`), which keeps it in an environment of its own.
+    - Install amplifier-smart-tool-creator without the `copilot` extra, and name the agent provider on each model-backed call, for example `--agent-provider amplifier-agent`.
+    - Stay on amplifier-smart-tool-creator 0.6.1.
+
+### Added
+
+- Added `build-smart-tool` to build a new smart tool or extend an existing one with a single agent:
+  - Builds in an empty directory, in place inside a directory that already has files, or in an existing smart tool repository, using Smart Tool Creator's skills and `init`, `check-conformance`, and `review-smart-tool`.
+  - `--detach` runs the build in a background process that keeps running after the caller exits.
+  - `--resume` continues a previous build's session in a new build; the result's `next` field gives the resume command.
+- Added `steer-build`, `cancel-build`, `read-build-activity`, `list-builds`, and `read-build` to steer, cancel, follow, list, and inspect builds from any process. Build state (record, events, session, and report) is stored under `builds/` in the per-user state directory.
+- Added `researching-a-domain-skill`, `designing-a-smart-tool-skill`, and `building-capabilities-skill` to print the Agent Skills for domain research, smart tool design, and building deterministic or model-backed capabilities so they can be used separately.
+- Added `--timeout` to `review-smart-tool`, `check-spec-adherence`, and `check-best-practices`, and `timeout_seconds` to their library functions: how long each reviewer may take.
+
+### Changed
+
+- `init` now scaffolds into non-empty directories, removing the `directory-not-empty` error:
+  - Existing files are left untouched and listed in the new `not_written` result field. The scaffold commit includes only the files `init` created.
+- A reviewer now has no time limit by default.
+- The `copilot` extra of a tool that `init` scaffolds installs `microsoft-copilot-sdk` 2.x, and its `copilot` agent provider uses the 2.x API.
+- If Copilot SDK does not start, the error also points to other possible issues. The same holds in a tool that `init` scaffolds.
+- Updated `amplifier-agent` to 0.31.0 and improved the `amplifier-agent` provider.
+
 ## 0.6.1 (2026-12-04)
 
 - The `capability-help` spec adherence check asks whether a caller with only a capability's help can call it correctly and read its result, following the spec's revised wording. A missing worked invocation or a small gap no longer fails a review on its own.
