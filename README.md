@@ -46,9 +46,9 @@ Install the agent skill and the tool:
 
 ```bash
 # Install the Agent Skill so your agent knows about it.
-npx skills add microsoft/amplifier-smart-tool-creator#v0.7.0
+npx skills add microsoft/amplifier-smart-tool-creator#v0.7.1
 # Install the tool, choosing the provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.1"
 # Check the install; needs no credentials
 smart-tool-creator manifest
 ```
@@ -56,7 +56,7 @@ smart-tool-creator manifest
 To use it as a library:
 
 ```bash
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.0"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.1"
 ```
 
 To update, find the newest release, then run the install commands again with its tag. Each release is a `v<version>`
