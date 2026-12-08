@@ -232,7 +232,7 @@ def skill_body(path: str) -> str:
     text = (skill_directory() / path).read_text(encoding="utf-8")
     if Path(path).name == AGENT_SKILL:
         return text.split("---", 2)[2].strip()
-    return ENVIRONMENT.render(text, **SKILL_VARIABLES).strip()
+    return ENVIRONMENT.render(text, SKILL_VARIABLES).strip()
 
 
 def _document(name: str, header: list[str], heading: str, body: list[str], resources: list[str]) -> str:

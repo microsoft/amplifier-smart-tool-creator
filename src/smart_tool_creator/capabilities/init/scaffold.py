@@ -150,14 +150,16 @@ def init(
         ) from error
     output_message = ENVIRONMENT.render(
         OUTPUT_MESSAGE_PATH.read_text(encoding="utf-8"),
-        root=str(root),
-        files=[str(file) for file in files],
-        not_written=[str(file) for file in not_written],
-        existing=existing,
-        origin=_origin(root),
-        branch=_git(["branch", "--show-current"], root, "Could not read the branch", "").strip(),
-        language=language,
-        **variables,
+        {
+            "root": str(root),
+            "files": [str(file) for file in files],
+            "not_written": [str(file) for file in not_written],
+            "existing": existing,
+            "origin": _origin(root),
+            "branch": _git(["branch", "--show-current"], root, "Could not read the branch", "").strip(),
+            "language": language,
+            **variables,
+        },
     ).rstrip()
     return Scaffold(
         root=root, files=files, not_written=not_written, references=references, output_message=output_message
@@ -447,7 +449,7 @@ def _render(source: Path, root: Path, variables: dict[str, object]) -> tuple[lis
         destination.parent.mkdir(parents=True, exist_ok=True)
         if template.name.endswith(TEMPLATE_SUFFIX):
             with destination.open("w", encoding="utf-8", newline="\n") as handle:
-                handle.write(ENVIRONMENT.render(template.read_text(encoding="utf-8"), **variables))
+                handle.write(ENVIRONMENT.render(template.read_text(encoding="utf-8"), variables))
         else:
             destination.write_bytes(template.read_bytes())
         written.append(relative)

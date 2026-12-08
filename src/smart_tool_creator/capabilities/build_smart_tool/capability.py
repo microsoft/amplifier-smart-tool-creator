@@ -915,4 +915,4 @@ def _duration(seconds: float) -> str:
 
 
 def _render(template: Path, **variables: object) -> str:
-    return ENVIRONMENT.render(template.read_text(encoding="utf-8"), **variables)
+    return ENVIRONMENT.render(template.read_text(encoding="utf-8"), variables)

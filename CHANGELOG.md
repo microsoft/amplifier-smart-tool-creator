@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.3 (2026-12-08)
+
+### Changed
+
+- Requires `python-liquid` 3.x instead of 2.x.
+
 ## 0.7.2 (2026-12-08)
 
 ### Changed

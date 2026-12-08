@@ -131,7 +131,7 @@ def counts(statuses: tuple[str, ...], found: list[str]) -> dict[str, int]:
 
 def render(template: Path, **variables: object) -> str:
     """A tier's Liquid template, where a variable it names and is not given fails rather than renders empty."""
-    return ENVIRONMENT.render(template.read_text(encoding="utf-8"), **variables)
+    return ENVIRONMENT.render(template.read_text(encoding="utf-8"), variables)
 
 
 async def _review[CheckT: ReviewCheck](

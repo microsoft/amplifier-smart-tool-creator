@@ -91,7 +91,7 @@ def test_every_capability_skill_is_its_markdown_in_the_tool_s_shape_with_its_def
         if capability.skill.endswith("/SKILL.md"):
             body = text.split("---", 2)[2].strip()
         else:
-            body = ENVIRONMENT.render(text, **SKILL_VARIABLES).strip()
+            body = ENVIRONMENT.render(text, SKILL_VARIABLES).strip()
         kind = "Model-backed." if capability.model_backed else "Deterministic."
 
         assert document.startswith(f'<skill_content name="smart-tool-creator {capability.name}">')
