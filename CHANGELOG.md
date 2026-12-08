@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.2 (2026-12-08)
+
+### Changed
+
+- Updated `amplifier-agent` to 0.31.2.
+
 ## 0.7.1 (2026-12-07)
 
 ### Changed
