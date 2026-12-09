@@ -268,7 +268,7 @@ class AmplifierAgentRun:
         if request.output_schema is not None:
             submit = Tool(
                 name=SUBMIT_TOOL,
-                description=render(SUBMIT_DESCRIPTION, schema=json.dumps(request.output_schema, indent=2)),
+                description=render(SUBMIT_DESCRIPTION, {"schema": json.dumps(request.output_schema, indent=2)}),
                 input_schema=PERMISSIVE_SCHEMA,
                 handler=self._capture,
             )

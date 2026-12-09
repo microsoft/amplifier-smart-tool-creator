@@ -49,11 +49,13 @@ def check_conformance(
     rules = verdict.checks
     output_message = ENVIRONMENT.render(
         OUTPUT_MESSAGE_PATH.read_text(encoding="utf-8"),
-        root=str(root),
-        rules=[rule.model_dump() for rule in rules],
-        verdict=verdict.verdict,
-        counts=verdict.counts,
-        failed_rules=verdict.failed_rules,
+        {
+            "root": str(root),
+            "rules": [rule.model_dump() for rule in rules],
+            "verdict": verdict.verdict,
+            "counts": verdict.counts,
+            "failed_rules": verdict.failed_rules,
+        },
     ).rstrip()
     return ConformanceReport(
         root=root,

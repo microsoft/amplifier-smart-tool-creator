@@ -42,7 +42,7 @@ This is a Smart Tool that must conform to Microsoft's [Amplifier Smart Tool Spec
 ```python
 from liquid import render
 
-print(render("Hello, {{ you }}!", you="World"))
+print(render("Hello, {{ you }}!", {"you": "World"}))
 # Hello, World!
 ```
 - To learn about how packages work, you should read from the relevant source code. This is especially important when determining which types to use.
