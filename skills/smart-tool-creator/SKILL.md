@@ -24,13 +24,13 @@ the spec, and evaluates a tool's model-backed capabilities in isolation.
 
 ```bash
 # as a CLI, choosing the agent provider(s) you want
-uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.3"
+uv tool install "amplifier-smart-tool-creator[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.4"
 
 # as a library
-uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.3"
+uv add "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.4"
 
 # once, without installing
-uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.3" smart-tool-creator --help
+uvx --from "amplifier-smart-tool-creator[all] @ git+https://github.com/microsoft/amplifier-smart-tool-creator@v0.7.4" smart-tool-creator --help
 ```
 
 ## Use it
