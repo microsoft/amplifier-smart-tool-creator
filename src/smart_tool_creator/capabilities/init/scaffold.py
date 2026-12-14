@@ -53,7 +53,7 @@ AGENT_PROVIDER_SDKS: dict[AgentProvider, AgentProviderSdk] = {
         title="Codex",
         link="the [OpenAI Codex SDK](https://github.com/openai/codex/tree/main/sdk/python)",
         module="openai_codex",
-        requirement="openai-codex>=0.159.2,<1.0.0",
+        requirement="openai-codex>=0.177.3,<1.0.0",
         repository="https://github.com/openai/codex",
     ),
     "claude": AgentProviderSdk(

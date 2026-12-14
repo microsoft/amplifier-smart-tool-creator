@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.7.4 (2026-12-14)
+
+### Added
+
+- The `copilot` and `codex` agent providers take `gpt-6.3-astra`, and `amplifier-agent` takes `openai/gpt-6.3-astra`.
+
+### Changed
+
+- Updated the Codex SDK to 0.177.4. The `codex` extra, here and in tools that `init` scaffolds, requires `openai-codex` 0.177.3 or newer, the first release that knows `gpt-6.3-astra`.
+- Updated `amplifier-agent` to 0.31.3.
+
 ## 0.7.3 (2026-12-08)
 
 ### Changed

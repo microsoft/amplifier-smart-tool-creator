@@ -45,6 +45,7 @@ INTELLIGENCE_MODELS: tuple[IntelligenceModel, ...] = tuple(
         agent_provider=agent_provider, id=model_id, label=label, reasoning_efforts=reasoning_efforts, vision=True
     )
     for agent_provider, model_id, label, reasoning_efforts in (
+        ("copilot", "gpt-6.3-astra", "GPT-6.3 Astra", REASONING_EFFORTS),
         ("copilot", "gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
         ("copilot", "gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
         ("copilot", "gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
@@ -57,12 +58,14 @@ INTELLIGENCE_MODELS: tuple[IntelligenceModel, ...] = tuple(
         ("copilot", "balance", "Copilot Fusion Standard", []),
         ("copilot", "hydrafusion", "Copilot Fusion High", []),
         ("copilot", "hydrafusion-max", "Copilot Fusion Max", []),
+        ("amplifier-agent", "openai/gpt-6.3-astra", "GPT-6.3 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),
         ("amplifier-agent", "openai/gpt-6-astra", "GPT-6 Astra", REASONING_EFFORTS),
         ("amplifier-agent", "anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5", REASONING_EFFORTS),
         ("amplifier-agent", "anthropic/claude-opus-5-5", "Claude Opus 5.5", REASONING_EFFORTS),
+        ("codex", "gpt-6.3-astra", "GPT-6.3 Astra", REASONING_EFFORTS),
         ("codex", "gpt-6.2-sol", "GPT-6.2 Sol", REASONING_EFFORTS),
         ("codex", "gpt-6.2-astra", "GPT-6.2 Astra", REASONING_EFFORTS),
         ("codex", "gpt-6.1-sol", "GPT-6.1 Sol", REASONING_EFFORTS),

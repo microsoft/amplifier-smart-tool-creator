@@ -37,6 +37,10 @@ module-name = "{{ package }}"
 add-bounds = "major"
 default-groups = "all"
 exclude-newer = "7 days"
+{%- if agent_providers contains "codex" %}
+# Remove once openai-codex 0.177.3 is older than the cooldown.
+exclude-newer-package = { openai-codex = false, openai-codex-cli-bin = false }
+{%- endif %}
 
 [dependency-groups]
 {%- if agent_providers != empty %}
