@@ -1,6 +1,6 @@
 [project]
 name = "amplifier-smart-tool-creator"
-version = "0.7.4"
+version = "0.7.5"
 description = "A smart tool that helps you create, validate, and evaluate smart tools"
 readme = "README.md"
 authors = [
@@ -51,7 +51,7 @@ module-name = "smart_tool_creator"
 add-bounds = "major"
 default-groups = "all"
 exclude-newer = "7 days"
-# Remove once openai-codex 0.177.4 is older than the cooldown.
+# Remove once openai-codex 0.179.0 is older than the cooldown.
 exclude-newer-package = { openai-codex = false, openai-codex-cli-bin = false }
 
 [dependency-groups]

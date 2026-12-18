@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.7.5 (2026-12-18)
+
+### Security
+
+- The MCP App template that `init` scaffolds locks `cross-spawn` 7.1.2 and `minimatch` 11.0.12, which fix command and argument injection in `cross-spawn` and a cache bypass in `minimatch`.
+
+### Changed
+
+- The MCP App template moves to `@modelcontextprotocol/client` and `@modelcontextprotocol/core` 2.5, `@modelcontextprotocol/ext-apps` 2.1, Vite 8.4, and ESLint 10.16. `tsc` runs TypeScript 7.0, and ESLint uses the TypeScript 6 API that `typescript-eslint` supports.
+- Updated the agent SDKs: `claude-agent-sdk` 0.2.192, `microsoft-copilot-sdk` 2.0.12, and `openai-codex` 0.179.0.
+
 ## 0.7.4 (2026-12-14)
 
 ### Added
